@@ -350,6 +350,7 @@ bool bs_trace_prepare(BsTrace *frame, const float *v, uint64_t nv, const uint32_
 }
 
 bool bs_trace_exposure(BsTrace *frame,const float *p,NSUInteger np,char *err,size_t cap) {
+    frame->lightTree = nil;
     frame->mergeCount=0;
     const uint32_t *s=ranges.bytes, *map=slots.bytes;
     NSUInteger meshCount=ranges.length/16;
@@ -682,6 +683,7 @@ bool bs_trace_exposure(BsTrace *frame,const float *p,NSUInteger np,char *err,siz
     // CDF is conditional on choosing a finite source. MIS needs the joint PDF.
     for (NSUInteger j=0;j<lights;++j)
         objects[j].ny.w *= 1-frame->camera[BS_CAM_HDRI_PROB];
+    if (!bs_trace_light_tree_prepare(frame,(uint32_t)lights,total>0,err,cap)) return false;
     return true;
 }
 #pragma GCC visibility pop
