@@ -10,6 +10,7 @@
 
 enum { StampStride = 256, StampCols = 16, StampRows = 3, StampMax = StampCols * StampRows, StripRing = 3, SingleSlots = 2 };
 enum { AdaptRing = 2, AdaptMaxWaves = 16, AdaptStateBytes = 176, AdaptMaxPixels = 524288 };
+enum { MaxHwStripPixels = 4u << 20, HeavyStripPixels = 2u << 20 };
 typedef struct {
     uint32_t tileW, tileH, waveStart, waveEnd;
     uint32_t inQ, outQ, inOff, outOff;
@@ -230,9 +231,10 @@ static void strip_drain_wait(id<MTLCommandBuffer> __strong *ringCb, NSUInteger h
 // Bound work by potential ray segments, never by clocks or measured speed.
 // Only the grid origin changes between strips. The guide, output, TLAS and
 // absolute Sobol pixel IDs span the whole exposure, including the last row.
-static id<MTLCommandBuffer> trace_strips(id<MTLCommandBuffer> cb, Accel tree, BsTrace *frame,
-                                        id<MTLTexture> dst, id<MTLTexture> backdrop, bool volume,
-                                        BsTraceRegion roi, char *err, size_t cap) {
+static id<MTLCommandBuffer> trace_strips_at(id<MTLCommandBuffer> cb, Accel tree, BsTrace *frame,
+                                           id<MTLTexture> dst, id<MTLTexture> backdrop, bool volume,
+                                           BsTraceRegion roi, simd_uint2 origin, simd_uint2 full,
+                                           char *err, size_t cap) {
     const float *c = frame->camera;
     unsigned moving = bs_traversal(frame);
     BsTraceProgram *program=volume ? nil : bs_trace_pipeline(frame,err,cap);
@@ -240,19 +242,21 @@ static id<MTLCommandBuffer> trace_strips(id<MTLCommandBuffer> cb, Accel tree, Bs
     if (!pipeline) return nil;
     unsigned lanes=volume ? 1 : bs_trace_lanes(frame);
     const char *what = volume ? "Scene3D single scatter" : "Scene3D paths";
-    const uint32_t w = (uint32_t)dst.width, h = (uint32_t)dst.height;
-    uint32_t rx = 0u, ry = 0u, rw = w, rh = h;
-    if (roi.w > 0u && roi.h > 0u && roi.x < w && roi.y < h) {
+    const uint32_t w = full.x, h = full.y;
+    const uint32_t maxX = (uint32_t)MIN((uint64_t)w, (uint64_t)origin.x + dst.width);
+    const uint32_t maxY = (uint32_t)MIN((uint64_t)h, (uint64_t)origin.y + dst.height);
+    uint32_t rx = origin.x, ry = origin.y, rw = maxX - origin.x, rh = maxY - origin.y;
+    if (roi.w > 0u && roi.h > 0u && roi.x >= origin.x && roi.y >= origin.y && roi.x < maxX && roi.y < maxY) {
         rx = roi.x;
         ry = roi.y;
-        rw = MIN(roi.w, w - rx);
-        rh = MIN(roi.h, h - ry);
+        rw = MIN(roi.w, maxX - rx);
+        rh = MIN(roi.h, maxY - ry);
         // Multi-lane non-adaptive dispatches round thread width up to 32; align rw so
         // trailing lanes stay inside tile.size.width (and the refine queue capacity).
         if (!volume && lanes > 1u && lanes <= 32u) {
             const uint32_t align = 32u / lanes;
             const uint32_t padded = (rw + align - 1u) & ~(align - 1u);
-            rw = MIN(padded, w - rx);
+            rw = MIN(padded, maxX - rx);
         }
     }
     const bool cropped = rx > 0u || ry > 0u || rw < w || rh < h;
@@ -268,7 +272,7 @@ static id<MTLCommandBuffer> trace_strips(id<MTLCommandBuffer> cb, Accel tree, Bs
     // A continuous shutter on a deforming triangle bank can visit both
     // keyframes' bounds on every ray. On software RT a close crop of the
     // liquid sheet used to starve the display even at 560 pixels wide.
-    uint64_t budget = hardwareRT ? 512u << 20 : (frame->deforming ? 256u << 10 : 2u << 20);
+    uint64_t budget = hardwareRT ? 128u << 20 : (frame->deforming ? 256u << 10 : 2u << 20);
     // A high-sample thermal exposure can exceed even the software
     // watchdog budget on one row. A tile never splits a pixel cohort;
     // use the absolute pixel for all integrator, lens and sensor keys.
@@ -281,6 +285,7 @@ static id<MTLCommandBuffer> trace_strips(id<MTLCommandBuffer> cb, Accel tree, Bs
     uint32_t waveStart[AdaptMaxWaves] = {}, waveEnd[AdaptMaxWaves] = {}, numWaves = 0;
     if (adaptWave) numWaves = adapt_build_waves((uint32_t)c[BS_CAM_SPP], (uint32_t)c[BS_CAM_MIN_SPP], waveStart, waveEnd);
     uint64_t pixels=MAX(1ull,budget/MAX(rays,1ull));
+    if (!volume && hardwareRT && pixels > MaxHwStripPixels) pixels = MaxHwStripPixels;
     if (adaptWave && numWaves > 1u && pixels > AdaptMaxPixels) pixels = AdaptMaxPixels;
     const bool interruptible = frame->viewerBatch && viewerInterruptible;
     if (interruptible) pixels = MIN(pixels, 256u << 10);
@@ -315,6 +320,7 @@ static id<MTLCommandBuffer> trace_strips(id<MTLCommandBuffer> cb, Accel tree, Bs
     NSUInteger depth = syncStrips ? 1 : StripRing;
     if (interruptible) depth = MIN(depth, 2u);
     if (adaptWave && depth > AdaptRing) depth = AdaptRing;
+    if (tiled && (uint64_t)cols * (uint64_t)rows >= HeavyStripPixels) depth = MIN(depth, 2u);
     id<MTLCommandBuffer> ringCb[StripRing] = {};
     MTLRegion ringTile[StripRing] = {};
     NSUInteger head = 0, pending = 0;
@@ -346,7 +352,7 @@ static id<MTLCommandBuffer> trace_strips(id<MTLCommandBuffer> cb, Accel tree, Bs
         }
         const NSUInteger slot = (head+pending)%depth;
         const NSUInteger markSlot = tiled ? slot : (StripRing + singleIdx);
-        MTLRegion tile = MTLRegionMake2D(x,y,MIN(cols,rx+rw-x),MIN(rows,ry+rh-y));
+        MTLRegion tile = MTLRegionMake2D(x-origin.x,y-origin.y,MIN(cols,rx+rw-x),MIN(rows,ry+rh-y));
         if (!strip_mark(cb,dst,tile,markSlot,false,err,cap)) goto fail;
         id<MTLComputeCommandEncoder> ce = bs_metal_compute(cb,what,err,cap);
         if (!ce) goto fail;
@@ -356,8 +362,13 @@ static id<MTLCommandBuffer> trace_strips(id<MTLCommandBuffer> cb, Accel tree, Bs
             if (frame->spheres.totalCount > 0u) bs_trace_spheres_bind(ce, frame, program);
         }
         bind_scene(cb,ce,tree,frame);
-        simd_uint2 start=simd_make_uint2(x,y);
-        [ce setBytes:&start length:sizeof(start) atIndex:8];
+        if (volume) {
+            simd_uint2 start=simd_make_uint2(x,y);
+            [ce setBytes:&start length:sizeof(start) atIndex:8];
+        } else {
+            simd_uint2 tg[3]={simd_make_uint2(x,y),origin,full};
+            [ce setBytes:tg length:sizeof(tg) atIndex:8];
+        }
         if (volume) {
             [ce setBytes:&traceExtra length:sizeof(traceExtra) atIndex:13];
             [ce setBytes:&frame->localLight length:sizeof(frame->localLight) atIndex:15];
@@ -500,8 +511,8 @@ static id<MTLCommandBuffer> trace_strips(id<MTLCommandBuffer> cb, Accel tree, Bs
             if (refine) {
                 [ce memoryBarrierWithScope:MTLBarrierScopeBuffers];
                 for (uint32_t list=0;list<2;++list) {
-                    simd_uint2 more=simd_make_uint2(list,UINT32_MAX);
-                    [ce setBytes:&more length:sizeof(more) atIndex:8];
+                    simd_uint2 more[3]={simd_make_uint2(list,UINT32_MAX),origin,full};
+                    [ce setBytes:more length:sizeof(more) atIndex:8];
                     [ce dispatchThreadgroupsWithIndirectBuffer:edges indirectBufferOffset:16*list
                                          threadsPerThreadgroup:MTLSizeMake(32,1,1)];
                 }
@@ -517,7 +528,7 @@ static id<MTLCommandBuffer> trace_strips(id<MTLCommandBuffer> cb, Accel tree, Bs
             cb = nil;
         }
     }
-    const MTLRegion fullTile = MTLRegionMake2D(rx, ry, rw, rh);
+    const MTLRegion fullTile = MTLRegionMake2D(rx - origin.x, ry - origin.y, rw, rh);
     if (tiled) {
         while (pending > 0) {
             id<MTLCommandBuffer> doneCb = ringCb[head];
@@ -567,4 +578,13 @@ static id<MTLCommandBuffer> trace_strips(id<MTLCommandBuffer> cb, Accel tree, Bs
 fail:
     strip_drain_wait(ringCb,head,pending,depth,err,cap);
     return nil;
+}
+
+static id<MTLCommandBuffer> trace_strips(id<MTLCommandBuffer> cb, Accel tree, BsTrace *frame,
+                                        id<MTLTexture> dst, id<MTLTexture> backdrop, bool volume,
+                                        BsTraceRegion roi, char *err, size_t cap) {
+    return trace_strips_at(cb, tree, frame, dst, backdrop, volume, roi,
+                           simd_make_uint2(0u, 0u),
+                           simd_make_uint2((uint32_t)dst.width, (uint32_t)dst.height),
+                           err, cap);
 }
