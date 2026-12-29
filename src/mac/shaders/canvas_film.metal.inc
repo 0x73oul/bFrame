@@ -136,3 +136,24 @@ kernel void film_plate(texture2d<float, access::sample> src [[texture(0)]],
     float4 col = src.sample(s, uv) * u.tint;
     dst.write(col.a <= 0.0005f ? float4(0.0f) : col, p);
 }
+
+// Full-range Rec.709 OETF matching cinema.metal.inc's cn_to_709 and avwriter_capture_mac.m's
+// rgb_bytes, written as three interleaved R16Unorm samples per pixel (wrapped across three rows
+// when width exceeds 16384 / 3).
+inline float3 film_to_709(float3 c) {
+    c = saturate(select(c, float3(0.0f), (as_type<uint3>(c) & 0x7fffffffu) >= 0x7f800000u));
+    return select(1.099296827f * powr(c, float3(0.45f)) - 0.099296827f,
+                  4.5f * c, c < 0.0180539685f);
+}
+
+kernel void film_rgb48(texture2d<float, access::read> src [[texture(0)]],
+                       texture2d<float, access::write> dst [[texture(1)]],
+                       uint2 p [[thread_position_in_grid]]) {
+    uint w = src.get_width();
+    float3 e = film_to_709(src.read(p).rgb);
+    for (uint i = 0u; i < 3u; ++i) {
+        uint j = 3u * p.x + i;
+        uint2 p16 = dst.get_width() == w ? uint2(j % w, 3u * p.y + j / w) : uint2(j, p.y);
+        dst.write(float4(e[i]), p16);
+    }
+}
