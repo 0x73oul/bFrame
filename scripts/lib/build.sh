@@ -72,11 +72,14 @@ inputs_changed() {
   [[ -n "$hit" ]]
 }
 
-bloodshot_inputs=("$ROOT/workspace.blood" "$ROOT/src" "$ROOT/pkg")
+bloodshot_inputs=(
+  "$ROOT/workspace.blood" "$ROOT/src" "$ROOT/pkg"
+  "$ROOT/scripts/lib/env.sh" "$ROOT/scripts/lib/build.sh" "$ROOT/scripts/lib/wgpu.sh"
+)
 # Films under src/examples/ never import sibling films, and standalone tools in
 # src/cli/ never import src/examples/, so editing a film only invalidates its
-# own binary while engine, pkg/, and workspace.blood edits still invalidate all
-# targets (golden keeps watching all of bloodshot_inputs).
+# own binary while engine, pkg/, workspace.blood, and build-wrapper edits still
+# invalidate all targets once (golden keeps watching all of bloodshot_inputs).
 example_inputs() {
   if [[ -n "${EXAMPLE_DIR:-}" ]]; then
     EXAMPLE_INPUTS=(--prune "$ROOT/src/examples" "${bloodshot_inputs[@]}" "$EXAMPLE_DIR")
@@ -221,6 +224,11 @@ compile_example() (
   # clang and lld-link append .exe on Windows whatever -o says.
   built="$stage/$EXAMPLE_NAME"
   [[ -f "$built" ]] || built="$stage/$EXAMPLE_NAME$BIN_SUFFIX"
+  if [[ "$cmd" != frames ]]; then
+    rebuild_target="$EXAMPLE_NAME"
+    [[ "${EXAMPLE_FILE:-}" == "$ROOT/src/cli/"* ]] && rebuild_target="${EXAMPLE_FILE#"$ROOT"/}"
+    reject_linux_ui_stub_bin "$built" "$EXAMPLE_NAME" "./scripts/bloodshot build $rebuild_target" || return 1
+  fi
   publish_build "$built" "$EXAMPLE_BIN" "$stage/started" "${EXAMPLE_INPUTS[@]}"
   # Only the lock winner reports a build, and only after atomic publication.
   if [[ "$cmd" == warmup ]]; then echo built >&3; fi

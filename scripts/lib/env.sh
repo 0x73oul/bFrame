@@ -342,27 +342,48 @@ linux_missing_ui_headers() {
     done
     return 0
   fi
+  # Match Blood 0.0.23's CC_SCRUBBED_ENV so headers visible only through ambient
+  # include-path variables do not pass the probe and then compile as a stub.
+  local -a scrub_env=(
+    env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH
+    -u OBJC_INCLUDE_PATH -u OBJCPLUS_INCLUDE_PATH -u CCC_OVERRIDE_OPTIONS
+  )
   for spec in "${specs[@]}"; do
     hdr="${spec%%:*}"
     probe+="#if !defined(__has_include) || !__has_include(<$hdr>)"$'\n'"#error BS_MISSING:$hdr"$'\n'"#endif"$'\n'
   done
-  out="$(printf '%s' "$probe" | "${cc_cmd[@]}" -E -x c - 2>&1 >/dev/null)" || rc=$?
+  out="$(printf '%s' "$probe" | "${scrub_env[@]}" "${cc_cmd[@]}" -E -x c - 2>&1 >/dev/null)" || rc=$?
   (( rc == 0 )) && return 0
   for spec in "${specs[@]}"; do
     hdr="${spec%%:*}"
     if [[ "$out" == *"BS_MISSING:"* ]]; then
       [[ "$out" == *"BS_MISSING:$hdr"* ]] && printf '%s\n' "$spec"
     else
-      printf '#include <%s>\n' "$hdr" | "${cc_cmd[@]}" -E -x c - >/dev/null 2>&1 || printf '%s\n' "$spec"
+      printf '#include <%s>\n' "$hdr" | "${scrub_env[@]}" "${cc_cmd[@]}" -E -x c - >/dev/null 2>&1 || printf '%s\n' "$spec"
     fi
   done
+  return 0
+}
+
+_BS_LINUX_UI_STUB_MARKER='ui linux: built without Wayland/XCB/xkbcommon headers'
+
+_bs_linux_ui_recovery_hint() {
+  local rebuild_cmd="${1:-./scripts/bloodshot build <example>}"
+  if [[ -n "${BLOOD_DB:-}" ]]; then
+    printf 'BLOOD_DB is set (%s) and overrides BLOOD_CACHE_DIR; unset BLOOD_DB and rebuild with a fresh 0700 BLOOD_CACHE_DIR outside the checkout (or point BLOOD_DB at a fresh store directory):\n' "$BLOOD_DB" >&2
+    printf '  cache="$(mktemp -d "${TMPDIR:-/tmp}/bloodshot-cache.XXXXXX")"\n' >&2
+    printf '  env -u BLOOD_DB BLOOD_CACHE_DIR="$cache" %s\n' "$rebuild_cmd" >&2
+  else
+    printf 'Rebuild with a fresh 0700 BLOOD_CACHE_DIR outside the checkout (and reuse it for subsequent builds):\n' >&2
+    printf '  cache="$(mktemp -d "${TMPDIR:-/tmp}/bloodshot-cache.XXXXXX")"\n' >&2
+    printf '  BLOOD_CACHE_DIR="$cache" %s\n' "$rebuild_cmd" >&2
+  fi
 }
 
 _bs_linux_ui_headers_hint() {
-  local cache_dir="${BLOOD_CACHE_DIR:-${XDG_CACHE_HOME:-$HOME/.cache}/blood}"
   printf 'Debian/Ubuntu: sudo apt-get install -y %s\n' "$*" >&2
-  printf 'If you already built without these headers, clear cached C objects and rebuild:\n' >&2
-  printf '  rm -rf "%s"/v1/ws/*/f*/k2-objects && ./scripts/bloodshot build <example>\n' "$cache_dir" >&2
+  printf 'If you already built without these headers, Blood may reuse the cached stub after installing them.\n' >&2
+  _bs_linux_ui_recovery_hint
 }
 
 require_linux_ui_headers() {
@@ -383,6 +404,30 @@ require_linux_ui_headers() {
   for spec in "${missing[@]}"; do printf '  - %s\n' "$spec" >&2; done
   printf 'Without them, pkg/ui silently compiles and caches a stub that fails at runtime.\n' >&2
   _bs_linux_ui_headers_hint "${pkgs[@]}"
+  return 1
+}
+
+# Refuse to publish a freshly built Linux binary that linked the headerless
+# pkg/ui/linux stub (for example from a stale compiler cache or mismatched BLOOD_CC).
+# Fails closed if the binary cannot be read or scanned.
+reject_linux_ui_stub_bin() {
+  [[ $OSTYPE == linux* && -f "$ROOT/pkg/ui/linux/ui_linux.h" ]] || return 0
+  local bin="$1" name="$2" rebuild_cmd="${3:-./scripts/bloodshot build $2}" rc=0
+  if [[ ! -f "$bin" || ! -r "$bin" ]]; then
+    printf 'bloodshot: cannot inspect built binary %s for the pkg/ui/linux stub\n' "$bin" >&2
+    return 1
+  fi
+  LC_ALL=C grep -aFq -- "$_BS_LINUX_UI_STUB_MARKER" "$bin" || rc=$?
+  if (( rc == 1 )); then
+    return 0
+  fi
+  if (( rc != 0 )); then
+    printf 'bloodshot: failed to inspect %s for the pkg/ui/linux stub (grep exit %d)\n' "$name" "$rc" >&2
+    return 1
+  fi
+  printf 'bloodshot: %s linked the headerless pkg/ui/linux stub even though the required headers are present.\n' "$name" >&2
+  printf 'Verify BLOOD_CC matches the compiler used by blood (CPATH and C_INCLUDE_PATH are ignored by blood build).\n' >&2
+  _bs_linux_ui_recovery_hint "$rebuild_cmd"
   return 1
 }
 

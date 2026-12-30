@@ -62,11 +62,40 @@ The `linux-x86_64` compiler requires x86-64-v3 (AVX2/BMI2) and glibc 2.27+.
 Tested on Arch x86-64 with RADV and Mesa software Vulkan. Install the Vulkan
 driver, Clang with C23 `#embed`, `glslc`, util-linux, FFmpeg
 8.0+ with development headers and zscale (8.1+ for ProRes `alpha_mode`
-metadata tagging and premultiplied-alpha detection), Wayland/XCB, xkbcommon, Fontconfig,
+metadata tagging and premultiplied-alpha detection), Wayland/XCB and xkbcommon
+development headers (on Debian/Ubuntu: `libwayland-dev`, `libxcb1-dev`,
+`libxkbcommon-dev`), Fontconfig,
 HarfBuzz, FreeType, FriBidi, ICU headers, GLU, cairo, libpng, libexif, and zlib.
 Install Noto Sans, DejaVu Sans and Liberation Sans for the text fixtures.
 The launcher uses `scripts/fonts-linux.conf` unless `FONTCONFIG_FILE` is set.
 It also reads fonts from `$XDG_DATA_HOME/bloodshot/fonts`.
+
+The Wayland, XCB, and xkbcommon headers (`wayland-client.h`, `wayland-util.h`,
+`xcb/xcb.h`, `xkbcommon/xkbcommon.h`, and `xkbcommon/xkbcommon-keysyms.h`) are
+required even for headless stills and renders (`BLOODSHOT_TRACE=cpu` included):
+`pkg/ui/linux/ui_linux.h` checks them with `__has_include` and otherwise
+compiles a fail-closed `WindowShell` stub. `./scripts/bloodshot setup`,
+`build` (and commands that build on demand, plus `golden`), `./scripts/view`,
+and `scripts/package-cli.sh` probe those headers with ambient include-path
+variables (`CPATH`, `C_INCLUDE_PATH`, `CPLUS_INCLUDE_PATH`,
+`OBJC_INCLUDE_PATH`, `OBJCPLUS_INCLUDE_PATH`, and `CCC_OVERRIDE_OPTIONS`)
+cleared (matching `blood build`), fail early when any are missing, and reject
+any newly built binary that still links the headerless stub before replacing
+the previous output. Bloodshot does not modify compiler-owned caches; because
+Blood 0.0.23 does not invalidate cached `#b2-hdr4:` C depfile receipts when
+headers are newly installed under system include roots (deleting
+`~/.cache/blood/objs` alone does not clear them), if an earlier headerless
+build cached the stub, rebuild with a fresh `0700` `BLOOD_CACHE_DIR` outside
+the checkout and reuse it for subsequent builds:
+
+```sh
+cache="$(mktemp -d "${TMPDIR:-/tmp}/bloodshot-cache.XXXXXX")"
+BLOOD_CACHE_DIR="$cache" ./scripts/bloodshot build <example>
+```
+
+If `BLOOD_DB` is set, it overrides `BLOOD_CACHE_DIR`; unset it
+(`env -u BLOOD_DB BLOOD_CACHE_DIR="$cache" ...`) or point `BLOOD_DB` at a fresh
+store directory.
 
 Extract [wgpu-native v29.0.1.1](https://github.com/gfx-rs/wgpu-native/releases/tag/v29.0.1.1)
 (`wgpu-linux-x86_64-release.zip`) so `include/webgpu/webgpu.h` and `lib/` sit
