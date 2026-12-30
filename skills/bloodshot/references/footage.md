@@ -54,6 +54,10 @@ On Metal, supply an unrotated `shot.mov` at 1920×1080, 60 fps, at least 120 pic
 
 `init` puts the clips end to end. `apply` moves the logo to the track above the movie, starting at zero. The pin path is relative to the project. `plate` names a **clip**: the [pin](../../../src/project/host/project_pin.blood) follows the displayed picture through trims and retimes. It does not inherit plate transforms. Check `pose.track_frame`, then the reference, fastest motion and both sides of each loss. `--preflight` checks the render plan without drawing.
 
+For [numbered PNG or JPEG renders](../../../docs/editing.md#import-a-numbered-image-sequence), use `project init frames/f_%04d.png --source-rate 25 -o target/cut.json` (`%d` and `####` also work). The `image_sequence` source reports gaps and size changes by frame number. Packaging, verification, hashes and preview checks include every frame.
+
+Decode preserves alpha in linear `RGBA16F`. For deep macOS project output, use an exact canvas-size source with no crop, pan or scaling, unit tint and no active `fx.picture` to bypass the 8-bit UI target. Linux and Windows project layers bind as sRGB `RGBA8`. They honor PNG `sRGB`/`gAMA` but ignore ICC profiles; macOS uses system color management.
+
 ## When the artwork slides
 
 1. **Clock:** inspect presentation timestamps with `ffprobe -v error -select_streams v:0 -show_frames -show_entries frame=best_effort_timestamp,pts,duration -of csv shot.mov`. Keep integer ticks and the stream time base. Check duplicates, variable cadence and rotation before adjusting a path.

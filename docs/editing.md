@@ -170,6 +170,49 @@ overlay resolution (`src/project/schema/overlay.blood`), the resident `TakeSourc
 `TakeFilm<Pose>` pipe (`src/host/io/take_source.blood`), and inline `motion.take/1` timeline
 playback (`src/project/media/live_take.blood`, below) run in Blood.
 
+## Import a numbered image sequence
+
+To import a numbered PNG or JPEG sequence as one clip without a lossy intermediate encode,
+pass an EXR-style frame pattern (`%d`, `%04d`, or a run of `1..12` `#` marks in the file
+name) and `--source-rate` (defaults to `--rate`):
+
+```sh
+./scripts/bloodshot project init frames/f_%04d.png --source-rate 25 -o target/cut.json
+```
+
+Pass directory names literally to `init`. In a project JSON pattern, write `%%` for
+each literal `%`, including in parent directories and when using `####`.
+`init` discovers `frame_origin` and `count` from matching files and writes a
+`type: "image_sequence"` media entry (explicit `files` lists are also accepted, and
+`package` rewrites patterns into content-addressed `files` entries checked by
+`verify-package`). Validation inspects every frame header (up to 128 MiB, 16384 px per side,
+32 megapixels; no animated PNGs or mixed PNG/JPEG sequences) and reports missing frames,
+format mismatches and oriented size changes with the offending `frame` number. Every frame
+is tracked in `project` dependencies, `validate --hash` / `inspect --hash`, protected-output
+checks, `package` input stamps and preview stale-frame checks.
+
+A sequence can contain up to 100,000 frames. A package can contain **4,096 distinct
+assets** totaling at most 64 GiB across all sequences, other media, fonts, pins and
+rewritten child projects. Identical file contents count once, even at different
+paths. The packed project and each child are limited to 16 MiB each and the manifest
+to 2 MiB. `project package --dry-run` checks these limits before writing. `--max-bytes`
+sets a separate total budget including metadata (default 1 GiB).
+
+PNG and JPEG sequences render on the native compositor (`--engine auto`, `metal` or
+`vulkan`; `--engine linear` remains EXR/10-bit-HEVC only, and `--engine ffmpeg` rejects
+them). Each frame decodes lazily (with a stat-checked single-frame cache) into associated
+linear-sRGB `RGBA16F` (11-bit significand), including PNG alpha and `tRNS`.
+
+- On macOS, a deep canvas bypasses the 8-bit UI target only when the source exactly
+  matches the canvas size, fills it without crop, pan or scaling, has unit tint and
+  has no active `fx.picture`. Other placements can lose 16-bit PNG precision.
+- On Linux and Windows, the project compositor binds external plates as straight
+  sRGB `RGBA8`. `StreamPlate` backdrops retain `RGBA16F`.
+- macOS uses ImageIO and Core Graphics color management, including embedded profiles.
+  Linux and Windows assume sRGB for JPEG and untagged PNG, ignore ICC profiles, and
+  use the sRGB curve for PNG `sRGB` or `gAMA` near 0.45455. Other supported explicit
+  `gAMA` values use a power curve. Profiled images can therefore differ across hosts.
+
 ## Cut a live shot into a timeline
 
 The native project player can cut a registered `motion.take/1` producer like footage

@@ -16,6 +16,7 @@
 #import <ImageIO/ImageIO.h>
 
 #import "media_shared.h"
+#include "linear_exr.h"
 
 #if defined(__ARM_NEON)
 #include <arm_neon.h>
@@ -174,7 +175,7 @@ static bool image_props_dims_ok(CFDictionaryRef props, size_t *out_w, size_t *ou
 }
 
 static CGImageRef image_decode(CGImageSourceRef src, NSData *data, uint32_t *orientation,
-                               NSData **straight, bool material) {
+                               NSData **straight, bool material, size_t maxPixels) {
     NSString *type = (__bridge NSString *)CGImageSourceGetType(src);
     const bool png = [type isEqualToString:@"public.png"];
     const bool jpeg = [type isEqualToString:@"public.jpeg"];
@@ -193,8 +194,8 @@ static CGImageRef image_decode(CGImageSourceRef src, NSData *data, uint32_t *ori
         return NULL;
     }
     size_t w = 0, h = 0;
-    if (!image_props_dims_ok((__bridge CFDictionaryRef)props, &w, &h)) {
-        bs_media_set_error("invalid image size: expected 1..16384 per side and at most 67108864 pixels");
+    if (!image_props_dims_ok((__bridge CFDictionaryRef)props, &w, &h) || w * h > maxPixels) {
+        bs_media_set_error("invalid image size: side or pixel limit exceeded");
         return NULL;
     }
 
@@ -513,9 +514,66 @@ uint8_t *bs_image_decode_embedded(const void *bytes, size_t length, size_t *w, s
         const bool allowed = type && (CFEqual(type, CFSTR("public.png")) || CFEqual(type, CFSTR("public.jpeg")));
         uint32_t orientation = 1;
         NSData *provider = nil;
-        CGImageRef img = allowed ? image_decode(src, data, &orientation, &provider, true) : NULL;
+        CGImageRef img = allowed ? image_decode(src, data, &orientation, &provider, true, BS_IMAGE_PIXELS) : NULL;
         CFRelease(src);
         return img ? image_pixels(img, 1, provider, true, w, h) : NULL;
+    }
+}
+
+// Decode a PNG (8- or 16-bit, preserving alpha) or JPEG into associated
+// linear-sRGB RGBA16F with EXIF orientation applied. Caller frees *out_px.
+bool bs_image_decode_linear_rgba16f(const char *path, BsHalf **out_px,
+                                    uint32_t *out_w, uint32_t *out_h,
+                                    char *err, size_t cap) {
+    if (!path || !out_px || !out_w || !out_h) {
+        bs_err_set(err, cap, "invalid image decode arguments");
+        return false;
+    }
+    @autoreleasepool {
+        NSString *nsPath = [NSString stringWithUTF8String:path];
+        struct stat file;
+        if (!nsPath || stat(nsPath.fileSystemRepresentation, &file) || !S_ISREG(file.st_mode) ||
+            file.st_size <= 0 || file.st_size > BS_IMAGE_FILE_BYTES) {
+            bs_err_set(err, cap, "expected a nonempty local image file of at most 128 MiB");
+            return false;
+        }
+        NSData *data = [NSData dataWithContentsOfFile:nsPath options:NSDataReadingMappedIfSafe error:NULL];
+        bool is_rgba8 = false;
+        if (data.length <= BS_IMAGE_FILE_BYTES) data = png_metadata_first(data, &is_rgba8);
+        CGImageSourceRef src = data.length && data.length <= BS_IMAGE_FILE_BYTES
+            ? CGImageSourceCreateWithData((__bridge CFDataRef)data, NULL) : NULL;
+        if (!src) { bs_err_set(err, cap, "could not read image data"); return false; }
+        CFStringRef type = CGImageSourceGetType(src);
+        const bool allowed = type && (CFEqual(type, CFSTR("public.png")) || CFEqual(type, CFSTR("public.jpeg")));
+        uint32_t orientation = 1;
+        CGImageRef img = allowed ? image_decode(src, data, &orientation, NULL, false, 33554432u) : NULL;
+        CFRelease(src);
+        if (!img) { bs_err_set(err, cap, "invalid, truncated or unsupported PNG or JPEG frame"); return false; }
+        const size_t rawW = CGImageGetWidth(img), rawH = CGImageGetHeight(img);
+        const bool swap = orientation >= 5u && orientation <= 8u;
+        const size_t w = swap ? rawH : rawW, h = swap ? rawW : rawH;
+        BsHalf *px = (BsHalf *)calloc(w * h, 4u * sizeof(BsHalf));
+        CGColorSpaceRef cs = px ? CGColorSpaceCreateWithName(kCGColorSpaceLinearSRGB) : NULL;
+        const CGBitmapInfo bi = (CGBitmapInfo)(kCGBitmapFloatComponents |
+                                               kCGBitmapByteOrder16Little |
+                                               kCGImageAlphaPremultipliedLast);
+        CGContextRef ctx = cs ? CGBitmapContextCreate(px, w, h, 16, w * 8u, cs, bi) : NULL;
+        if (cs) CGColorSpaceRelease(cs);
+        if (!ctx) {
+            free(px);
+            CGImageRelease(img);
+            bs_err_set(err, cap, "cannot create linear RGBA16F image context");
+            return false;
+        }
+        CGContextSetBlendMode(ctx, kCGBlendModeCopy);
+        CGContextConcatCTM(ctx, image_transform(orientation, rawW, rawH));
+        CGContextDrawImage(ctx, CGRectMake(0.0, 0.0, (CGFloat)rawW, (CGFloat)rawH), img);
+        CGContextRelease(ctx);
+        CGImageRelease(img);
+        *out_px = px;
+        *out_w = (uint32_t)w;
+        *out_h = (uint32_t)h;
+        return true;
     }
 }
 
@@ -557,7 +615,7 @@ BLOODSHOT_EXPORT uint64_t bloodshot_image_open_slice(
         }
         uint32_t orientation = 1;
         NSData *straight = nil;
-        CGImageRef img = image_decode(src, data, &orientation, is_rgba8 ? &straight : NULL, false);
+        CGImageRef img = image_decode(src, data, &orientation, is_rgba8 ? &straight : NULL, false, BS_IMAGE_PIXELS);
         CFRelease(src);
         if (!img) return 0uLL;
 
