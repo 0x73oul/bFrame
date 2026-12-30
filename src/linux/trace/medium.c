@@ -12,13 +12,6 @@
 
 #pragma GCC visibility push(hidden)
 
-typedef struct PtMediums {
-  BsMedium3D *recs;
-  uint32_t count;
-  bool active, lit, bound;
-  uint64_t version;
-} PtMediums;
-
 static _Thread_local PtMediums *pending_med;
 static _Thread_local bool pending_set;
 static _Thread_local Scene *last_prepared;
