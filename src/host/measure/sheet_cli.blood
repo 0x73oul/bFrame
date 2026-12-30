@@ -186,7 +186,7 @@ priv fn sheet_collect_dir(dir: str) -> Vec<str> needs { std.sys.Fs } fails { Err
     let names: Vec<str> = []
     for i in 0..entries.len() {
         let name = entries[i].name
-        if img_is_image(name) { names.push(name.clone()) }
+        if !name.starts_with("._") && img_is_image(name) { names.push(name.clone()) }
     }
     if names.len() == 0 {
         fail err(ErrorKind.Cli, "no .png/.exr/.jpg/.jpeg images found in '$dir'")
@@ -354,7 +354,8 @@ priv fn sheet_extract_video(video: str, tmp_dir: str, sel: SheetSelect) -> Vec<S
             return items
         }
         .Count { count } => {
-            let total = if nb_frames > 0 { nb_frames } else { sheet_count_video_frames(video) }
+            let counted = sheet_count_video_frames(video)
+            let total = if counted > 0 { counted } else { nb_frames }
             if total > 0 {
                 let want = sheet_pick_indices(total, SheetSelect.Count { count })?
                 return sheet_extract_video_indices(video, tmp_dir, want.view_of(), fps, color_vf)?
@@ -518,8 +519,15 @@ priv fn sheet_run_cmd(args: Vec<str>, start: u64) -> u8
             return 0u8
         } else if a == "--in" {
             let raw = need_arg(args, mut i, a)?
-            let parts = split_byte(raw, ',')
-            for p in 0..parts.len() { inputs.push(parts[p].clone()) }
+            let trimmed = raw.trim().clone()
+            if raw.contains(",") && (std.sys.Fs.exists(raw) ?? false) {
+                inputs.push(raw)
+            } else if trimmed.len() != raw.len() && trimmed.contains(",") && (std.sys.Fs.exists(trimmed) ?? false) {
+                inputs.push(trimmed)
+            } else {
+                let parts = split_byte(raw, ',')
+                for p in 0..parts.len() { inputs.push(parts[p].clone()) }
+            }
         } else if a == "--frames" {
             if sel_set { fail err(ErrorKind.Cli, "use only one of --frames, --every, or --count") }
             select = .Frames { indices: sheet_parse_frames(need_arg(args, mut i, a)?)? }
@@ -568,6 +576,9 @@ priv fn sheet_run_cmd(args: Vec<str>, start: u64) -> u8
 
     if inputs.len() == 0 { fail err(ErrorKind.Cli, "missing --in <dir|file1,file2,...|video.mp4>") }
     if out_path.len() == 0 { fail err(ErrorKind.Cli, "missing --out <strip.png>") }
+    reject_output_matches_any(out_path, inputs.view_of(), "--out")?
+    if ref_path.len() > 0 { reject_output_same_as_input(out_path, ref_path, "--out")? }
+    require_png_output_path(out_path, "--out")?
 
     let tmp_dir: str = ""
     let items: Vec<SheetItem> = []
@@ -605,6 +616,7 @@ priv fn sheet_run_cmd(args: Vec<str>, start: u64) -> u8
                 all_paths.push(p.clone())
             }
         }
+        reject_output_matches_any(out_path, all_paths.view_of(), "--out")?
         let picked = sheet_pick_indices(all_paths.len(), select)?
         for k in 0..picked.len() {
             let p = all_paths[picked[k]]

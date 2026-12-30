@@ -58,7 +58,7 @@ priv fn collect_frame_dir(dir: str, mut out: Vec<str>) needs { std.sys.Fs } fail
     }
     let names: Vec<str> = []
     for entry in entries {
-        if img_is_image(entry.name) && !img_is_exr(entry.name) { names.push(entry.name.clone()) }
+        if !entry.name.starts_with("._") && img_is_image(entry.name) && !img_is_exr(entry.name) { names.push(entry.name.clone()) }
     }
     if names.len() == 0 {
         fail err(ErrorKind.Cli, "no image frames (.png/.jpg/.jpeg) found in '$dir'")
@@ -384,6 +384,7 @@ priv fn validate_qa_options(mut opts: QaCliOptions) needs { std.sys.Fs } fails {
     if opts.cue_specs.len() > 0 && (!has_pic || !has_audio) {
         fail err(ErrorKind.Cli, "--cues requires both picture (--frames DIR or --video FILE) and --audio FILE.wav")
     }
+    validate_qa_outputs(opts)?
 }
 
 /// FFmpeg cannot backpatch RIFF or data lengths on stdout. Only accept the
