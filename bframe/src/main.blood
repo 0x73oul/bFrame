@@ -23,10 +23,16 @@ pub fn main() -> u8 {
             }
             let count = bloodframe.bridge.variant_count(spec)
             let mkdir_result: Option<std.sys.Output> = try std.sys.Process.run(std.sys.shell_command("mkdir -p ${args[3]}"))
+            let manifest = "variant\theadline\tformat\toffer\n"
             for variant in 0..count {
                 let source = bloodframe.bridge.generate_variant(project, spec, variant, "bframe_variant_$variant")
                 let _ = try std.sys.Fs.write("${args[3]}/variant-$variant.blood", std.bytes.of_str(source))
+                let offer_ix = variant % spec.offers.len()
+                let format_ix = variant / spec.offers.len() % spec.formats.len()
+                let headline_ix = variant / (spec.offers.len() * spec.formats.len())
+                manifest.push("$variant\t${spec.headlines[headline_ix]}\t${spec.formats[format_ix][0]}x${spec.formats[format_ix][1]}\t${spec.offers[offer_ix]}\n")
             }
+            let _ = try std.sys.Fs.write("${args[3]}/manifest.tsv", std.bytes.of_str(manifest))
             let _ = try std.sys.Stdio.write_out("wrote $count variant films to ${args[3]}\n")
             return 0
         }

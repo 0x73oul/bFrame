@@ -20,3 +20,8 @@ assets/instruments/*
 __pycache__/
 .toolchain/
 .bframe-state
+
+# generated queue/studio films
+src/examples/flagship/bframe_variant_*.blood
+src/examples/flagship/bframe_studio_film.blood
+renders/
