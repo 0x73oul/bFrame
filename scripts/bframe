@@ -10,7 +10,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 case "${1:-}" in
   setup|update)
-    exec "$ROOT/scripts/bframe-update.sh" "$@"
+    # Via bash explicitly: snapshot pushes may not preserve the exec bit.
+    exec bash "$ROOT/scripts/bframe-update.sh" "$@"
     ;;
   *)
     exec "$ROOT/scripts/bloodshot" "$@"
