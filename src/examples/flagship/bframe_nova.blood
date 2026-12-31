@@ -42,7 +42,7 @@ priv fn controls(mut params: bloodshot.FilmParams) -> Settings fails { bloodshot
 
 @derive(Copy)
 pub struct Film {
-    pub headline_w: f32
+    priv headline_ws: [f32; 5]
     priv settings: Settings
     priv hero_id: bloodshot.MeshId
     priv ring_id: bloodshot.MeshId
@@ -105,8 +105,10 @@ impl bloodshot.Painter for Film {
                 log_contrast: 1.03, bloom_threshold: 1.45, bloom_intensity: 0.042
                 bloom_radius_px: 18.0, vignette: 0.16
             })
-            let label = bloodshot.TextSpec { y: 470.0, size_pt: 34.0, face: ui.FACE_SEMIBOLD, ink: ui.Color.srgb(242u8, 244u8, 248u8, 1.0) }
-            bloodshot.draw_text(mut v, mut stage, "headline", shot_headline(shot), bloodshot.TextSpec { x: 480.0 - r.headline_w * 0.5, ..label })
+            let headline = shot_headline(shot)
+            let hw = r.headline_ws[shot]
+            let label = bloodshot.TextSpec { y: stage.canvas.h - 70.0, size_pt: 34.0, face: ui.FACE_SEMIBOLD, ink: ui.Color.srgb(242u8, 244u8, 248u8, 1.0) }
+            bloodshot.draw_text(mut v, mut stage, "headline", headline, bloodshot.TextSpec { x: stage.canvas.w * 0.5 - hw * 0.5, ..label })
         }
     }
 }
@@ -139,7 +141,7 @@ priv fn build_scene(path: Option<str>, settings: Settings) -> bloodshot.Scene<Fi
         .None => []
     }
     let rig = Film {
-        headline_w: bloodshot.exact_advance("Nova Watch", 34.0, ui.FACE_SEMIBOLD)
+        headline_ws: [bloodshot.exact_advance("Time, perfected", 34.0, ui.FACE_SEMIBOLD), bloodshot.exact_advance("Nova Watch", 34.0, ui.FACE_SEMIBOLD), bloodshot.exact_advance("Crafted in detail", 34.0, ui.FACE_SEMIBOLD), bloodshot.exact_advance("Made for every day", 34.0, ui.FACE_SEMIBOLD), bloodshot.exact_advance("Nova Watch", 34.0, ui.FACE_SEMIBOLD), ]
         settings: settings
         hero_id: g.add(hero())
         ring_id: g.add(bloodshot.Mesh3D.ring(0.58, 0.64, 0.035, 0.006, 144))
