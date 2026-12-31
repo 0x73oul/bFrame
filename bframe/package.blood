@@ -4,5 +4,5 @@ Package {
     name: "bframe"
     caps: [.Fs, .Process, .Stdio, .Env, .Clock]
     test_caps: [.Fs, .Process, .Stdio, .Env, .Clock]
-    deps: []
+    deps: [Dep { name: "ui", allow_ffi: true }, Dep { name: "ui.tokens" }]
 }

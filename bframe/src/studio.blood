@@ -1,0 +1,114 @@
+namespace bloodframe.studio
+
+// bFrame studio: project panel over the director IR.
+// Storyboard cards, shot inspector, objective evaluation, and
+// one-click bridge to Bloodshot film code. pkg/ui window.
+
+struct State {
+    shot_ix: u64 = 1
+    status: str = "Directed: Nova Watch — 15s, 5 shots"
+}
+
+@derive(Eq, Copy) enum Msg {
+    PickShot(u64), Bridge, Evaluate
+}
+
+fn project() -> bloodframe.director.Project {
+    bloodframe.director.direct("Time, perfected", "Nova Watch", 15.0)
+}
+
+fn draw(s: State, mut v: ui.View<Msg>) {
+    let p = project()
+    let bg = ui.Color.srgb(16u8, 18u8, 24u8, 1.0)
+    let panel = ui.Color.srgb(28u8, 32u8, 42u8, 1.0)
+    let accent = ui.Color.srgb(232u8, 179u8, 75u8, 1.0)
+    let ink = ui.Color.srgb(242u8, 244u8, 248u8, 1.0)
+    let muted = ui.Color.srgb(154u8, 167u8, 189u8, 1.0)
+    let root_style = v.style(ui.Style { bg: .Some(bg), pad: ui.Insets.all(18.0) })
+    let title_style = v.style(ui.Style { font: ui.Font.sized(20.0, ui.FACE_SEMIBOLD), color: .Some(ink) })
+    let muted_style = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(muted) })
+    let card_text = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(ink) })
+
+    v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 14.0, style: root_style }) { mut v =>
+        v.row("topbar", ui.Box { w: .Fill, align: .Center, gap: 12.0 }) { mut v =>
+            v.text("title", "bFrame Studio", title_style)
+            v.text("project", p.title, muted_style)
+            v.space()
+            v.text("status", s.status, muted_style)
+        }
+        v.text("sb", "Storyboard", card_text)
+        v.row("storyboard", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
+            for i in 0..p.shots.len() {
+                let shot = p.shots[i]
+                let selected = i == s.shot_ix
+                let card_style = v.style(ui.Style {
+                    bg: .Some(panel), radius: 10.0
+                    border: .Some(if selected { accent } else { panel })
+                    border_w: 2.0, pad: ui.Insets.all(10.0)
+                })
+                v.col_ix(i, ui.Box { w: .Fixed { pt: 210.0 }, h: .Fixed { pt: 118.0 }, gap: 6.0, style: card_style }) { mut v =>
+                    v.text("kind", shot.kind, card_text)
+                    v.text("headline", shot.headline, muted_style)
+                    v.text("meta", "${shot.duration_s}s · ${shot.camera} · ${shot.transition_in}", muted_style)
+                    v.on_click(Msg.PickShot(i))
+                }
+            }
+        }
+        if s.shot_ix < p.shots.len() {
+            let shot = p.shots[s.shot_ix]
+            let findings = bloodframe.director.evaluate_shot(p, shot.clone())
+            v.col("inspector", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+                v.text("insp", "Shot inspector — ${shot.id}", card_text)
+                v.text("insp_meta", "kind ${shot.kind} · camera ${shot.camera} · transition ${shot.transition_in} · locked ${shot.locked}", muted_style)
+                v.text("insp_headline", "Headline: ${shot.headline}", muted_style)
+                v.text("insp_eval", if findings.len() == 0 { "Objective evaluation: clean" } else { "Objective evaluation: ${findings[0]}" }, muted_style)
+            }
+        }
+        v.row("actions", ui.Box { w: .Fill, gap: 10.0, align: .Center }) { mut v =>
+            let btn_style = v.style(ui.Style { bg: .Some(accent), radius: 8.0, pad: ui.Insets.all(10.0) })
+            let btn_text = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(bg) })
+            v.col("bridge_btn", ui.Box { style: btn_style }) { mut v =>
+                v.text("bridge_label", "Bridge to film code", btn_text)
+                v.on_click(.Bridge)
+            }
+            v.col("eval_btn", ui.Box { style: btn_style }) { mut v =>
+                v.text("eval_label", "Evaluate project", btn_text)
+                v.on_click(.Evaluate)
+            }
+        }
+    }
+}
+
+fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> needs { std.sys.Fs } {
+    match msg {
+        .PickShot(i) => s.shot_ix = i
+        .Bridge => {
+            let source = bloodframe.bridge.generate_film(project(), "bframe_film")
+            let written: Option<()> = try std.sys.Fs.write("bframe_film.blood", std.bytes.of_str(source))
+            s.status = if written is .Some(_) { "Wrote bframe_film.blood (${source.len()} bytes)" } else { "Bridge write failed" }
+        }
+        .Evaluate => {
+            let p = project()
+            let clean: u64 = 0
+            for i in 0..p.shots.len() {
+                if bloodframe.director.evaluate_shot(p, p.shots[i].clone()).len() == 0 {
+                    clean = clean + 1
+                }
+            }
+            s.status = "Evaluation: $clean/${p.shots.len()} shots clean"
+        }
+    }
+    move cmds
+}
+
+pub fn main() -> u8 {
+    provide { ui.WindowHost, std.sys.Host } {
+        ui.run("bFrame Studio", 1280.0, 800.0, State {}, draw, on)
+    }
+}
+
+test "studio project evaluates" {
+    let p = project()
+    assert p.shots.len() == 5
+    assert bloodframe.director.validate_project(p).len() == 0
+}
