@@ -1,0 +1,6 @@
+#!/usr/bin/env bash
+# bFrame CLI: delegates to the Bloodshot engine CLI (MIT base).
+#   ./scripts/bframe setup|build <example>|render <example>|verify <example>|...
+set -euo pipefail
+ROOT="$(cd "$(dirname "$0")/.." && pwd)"
+exec "$ROOT/scripts/bloodshot" "$@"

@@ -1,20 +1,30 @@
 <div align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/brand/bloodshot-dark.svg">
-    <img alt="Bloodshot" src="docs/brand/bloodshot-light.svg" width="400">
-  </picture>
 
-**A code-first film studio written in [Blood](https://github.com/anomalyco/blood).**
+# bFrame
+
+**An AI-native cinematic production environment, written in [Blood](https://github.com/anomalyco/blood).**
+
+Brief → directors → shots → compiled scenes → path-traced film.
+AI thinks like a film director; bFrame is the deterministic production engine.
 
 [Install](#install) · [Example films](docs/films.md) · [Make a film](skills/bloodshot/references/first-film.md) · [Docs](docs/)
 
 </div>
 
-> [!WARNING]
-> **Bloodshot is early (`0.1.0`) and will change a lot, with no backward compatibility before `1.0`.**
-> It targets Blood `0.0.23`.
+> [!NOTE]
+> bFrame is built on [Bloodshot](https://github.com/anomalyco/bloodshot)
+> (Copyright © 2026 Anomaly, MIT — see [LICENSE](LICENSE) and
+> [bframe/NOTICE.md](bframe/NOTICE.md)). The engine in `src/` is Bloodshot;
+> the AI director layer in `bframe/` — scene-JSON kernel, Script/Shot/Art/
+> Sound directors, Scene Compiler, objective evaluation, MCP server — is
+> original bFrame work. Internal `bloodshot.*` namespaces are kept for
+> upstream compatibility.
 
-Write a film in code instead of clicking through five different apps. Bloodshot
+> [!WARNING]
+> **Early (`0.1.0`) and will change a lot, with no backward compatibility before `1.0`.**
+> Targets Blood `0.0.23`.
+
+Write a film in code instead of clicking through five different apps. bFrame
 combines 3D modeling, path tracing, simulation, 2D motion graphics, compositing,
 editing, and sound mixing in one codebase. Each film compiles to a single ~5 MB
 native binary (system frameworks only on macOS, with optional OIDN; `wgpu-native`,
