@@ -6,11 +6,31 @@ namespace bloodframe.studio
 
 struct State {
     shot_ix: u64 = 1
+    brief_ix: u64 = 0
+    project_text: str = ""
+    path: str = "project.json"
     status: str = "Directed: Nova Watch — 15s, 5 shots"
 }
 
 @derive(Eq, Copy) enum Msg {
-    PickShot(u64), Bridge, Evaluate
+    PickShot(u64), PickBrief(u64), Bridge, Evaluate, SaveProject, OpenProject
+}
+
+fn brief_preset(ix: u64) -> (str, str) {
+    match ix {
+        1 => ("Fresh on Monday", "Oranges")
+        2 => ("Silence, engineered", "Aurora Headphones")
+        _ => ("Time, perfected", "Nova Watch")
+    }
+}
+
+fn project_for(s: State) -> bloodframe.director.Project {
+    if s.project_text != "" {
+        let parsed: Option<bloodframe.director.Project> = try std.json.decode<bloodframe.director.Project>(s.project_text)
+        if parsed is .Some(p) { return p }
+    }
+    let (brief, product) = brief_preset(s.brief_ix)
+    bloodframe.director.direct(brief, product, 15.0)
 }
 
 fn project() -> bloodframe.director.Project {
@@ -18,7 +38,7 @@ fn project() -> bloodframe.director.Project {
 }
 
 fn draw(s: State, mut v: ui.View<Msg>) {
-    let p = project()
+    let p = project_for(s)
     let bg = ui.Color.srgb(16u8, 18u8, 24u8, 1.0)
     let panel = ui.Color.srgb(28u8, 32u8, 42u8, 1.0)
     let accent = ui.Color.srgb(232u8, 179u8, 75u8, 1.0)
@@ -35,6 +55,24 @@ fn draw(s: State, mut v: ui.View<Msg>) {
             v.text("project", p.title, muted_style)
             v.space()
             v.text("status", s.status, muted_style)
+        }
+        v.row("briefs", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            v.text("brief_label", "Brief:", muted_style)
+            for bi in 0..3 {
+                let (brief, product) = brief_preset(bi)
+                let chip_style = v.style(ui.Style {
+                    bg: .Some(if bi == s.brief_ix { accent } else { panel })
+                    radius: 8.0, pad: ui.Insets.all(8.0)
+                })
+                let chip_text = v.style(ui.Style {
+                    font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD)
+                    color: .Some(if bi == s.brief_ix { bg } else { ink })
+                })
+                v.col_ix(bi, ui.Box { style: chip_style }) { mut v =>
+                    v.text("chip", "$product — $brief", chip_text)
+                    v.on_click(Msg.PickBrief(bi))
+                }
+            }
         }
         v.text("sb", "Storyboard", card_text)
         v.row("storyboard", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
@@ -75,6 +113,14 @@ fn draw(s: State, mut v: ui.View<Msg>) {
                 v.text("eval_label", "Evaluate project", btn_text)
                 v.on_click(.Evaluate)
             }
+            v.col("save_btn", ui.Box { style: btn_style }) { mut v =>
+                v.text("save_label", "Save project", btn_text)
+                v.on_click(.SaveProject)
+            }
+            v.col("open_btn", ui.Box { style: btn_style }) { mut v =>
+                v.text("open_label", "Open project", btn_text)
+                v.on_click(.OpenProject)
+            }
         }
     }
 }
@@ -82,13 +128,42 @@ fn draw(s: State, mut v: ui.View<Msg>) {
 fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> needs { std.sys.Fs } {
     match msg {
         .PickShot(i) => s.shot_ix = i
+        .PickBrief(i) => {
+            s.brief_ix = i
+            s.project_text = ""
+            s.shot_ix = 1
+            let (brief, product) = brief_preset(i)
+            s.status = "Directed: $product — $brief"
+        }
+        .SaveProject => {
+            let text = std.json.encode(project_for(s))
+            let written: Option<()> = try std.sys.Fs.write(s.path, std.bytes.of_str(text))
+            s.status = if written is .Some(_) { "Saved ${s.path}" } else { "Save failed: ${s.path}" }
+        }
+        .OpenProject => {
+            let data: Option<Vec<u8>> = try std.sys.Fs.read(s.path)
+            if data is .Some(bytes) {
+                let text: Option<str> = try std.text.from_utf8_slice(bytes[..])
+                if text is .Some(t) {
+                    let parsed: Option<bloodframe.director.Project> = try std.json.decode<bloodframe.director.Project>(t)
+                    if parsed is .Some(p) {
+                        s.project_text = t
+                        s.status = "Opened ${s.path}: ${p.title}"
+                    } else {
+                        s.status = "Open failed: invalid project JSON"
+                    }
+                }
+            } else {
+                s.status = "Open failed: ${s.path} not found"
+            }
+        }
         .Bridge => {
-            let source = bloodframe.bridge.generate_film(project(), "bframe_film")
+            let source = bloodframe.bridge.generate_film(project_for(s), "bframe_film")
             let written: Option<()> = try std.sys.Fs.write("bframe_film.blood", std.bytes.of_str(source))
             s.status = if written is .Some(_) { "Wrote bframe_film.blood (${source.len()} bytes)" } else { "Bridge write failed" }
         }
         .Evaluate => {
-            let p = project()
+            let p = project_for(s)
             let clean: u64 = 0
             for i in 0..p.shots.len() {
                 if bloodframe.director.evaluate_shot(p, p.shots[i].clone()).len() == 0 {
@@ -102,8 +177,23 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> need
 }
 
 pub fn main() -> u8 {
+    let initial = State {}
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() >= 1 {
+            initial.path = args[0].clone()
+            let data: Option<Vec<u8>> = try std.sys.Fs.read(args[0])
+            if data is .Some(bytes) {
+                let text: Option<str> = try std.text.from_utf8_slice(bytes[..])
+                if text is .Some(t) {
+                    initial.project_text = t
+                    initial.status = "Opened ${args[0]}"
+                }
+            }
+        }
+    }
     provide { ui.WindowHost, std.sys.Host } {
-        ui.run("bFrame Studio", 1280.0, 800.0, State {}, draw, on)
+        ui.run("bFrame Studio", 1280.0, 800.0, initial, draw, on)
     }
 }
 
