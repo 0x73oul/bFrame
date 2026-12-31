@@ -64,7 +64,7 @@ driver, Clang with C23 `#embed`, `glslc`, util-linux, FFmpeg with matching
 development headers and zscale, Wayland/XCB and xkbcommon
 development headers (on Debian/Ubuntu: `libwayland-dev`, `libxcb1-dev`,
 `libxkbcommon-dev`), Fontconfig,
-HarfBuzz, FreeType, FriBidi, ICU headers, GLU, cairo, libpng, libexif, and zlib.
+HarfBuzz, FreeType, FriBidi, ICU headers, GLU, cairo, libpng, and zlib.
 Install Noto Sans, DejaVu Sans and Liberation Sans for the text fixtures.
 The launcher uses `scripts/fonts-linux.conf` unless `FONTCONFIG_FILE` is set.
 It also reads fonts from `$XDG_DATA_HOME/bloodshot/fonts`.
@@ -320,7 +320,7 @@ Set `BLOODSHOT_NO_CACHE=1` to disable disk reads and writes.
 
 The build uses checked-in SPIR-V and needs no Vulkan SDK. After changing
 [the GLSL](../src/linux/trace/vk/shaders/path.comp), run
-`./scripts/build-vk-spv.sh` with glslangValidator 15.1.0 and SPIRV-Tools.
+`blood run tools/build_vk_spv.blood` with glslangValidator 15.1.0 and SPIRV-Tools.
 To exercise the driver from a POSIX shell:
 
 ```sh
