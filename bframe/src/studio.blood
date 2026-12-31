@@ -558,6 +558,9 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg>
                     }
                 }
             }
+            lines.push("sound cues:")
+            let cues = bloodframe.director.cue_sheet(s.project)
+            for i in 0..cues.len() { lines.push("  ${cues[i]}") }
             let proposals = bloodframe.patch.propose_patches(s.project)
             lines.push("patch proposals: ${proposals.len()} (Auto-fix loop applies objective ones)")
             let text = ""

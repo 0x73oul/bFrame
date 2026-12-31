@@ -130,11 +130,28 @@ priv fn build_scene(path: Option<str>, settings: Settings) -> bloodshot.Scene<Fi
     let clips: Vec<bloodshot.AudioClip> = match path {
         .Some(wav) => {
             let track = audio.sfx.Track.new(SHOTS * SHOT_NS, 48000u32)
-            track.add_harmonic_tick(0.0 * SHOT_NS.to_f64() / 1000000000.0, audio.sfx.harmonic_tick_hz(0), 0.0, -16.0)
-            track.add_harmonic_tick(1.0 * SHOT_NS.to_f64() / 1000000000.0, audio.sfx.harmonic_tick_hz(1), 0.0, -16.0)
-            track.add_harmonic_tick(2.0 * SHOT_NS.to_f64() / 1000000000.0, audio.sfx.harmonic_tick_hz(2), 0.0, -16.0)
-            track.add_harmonic_tick(3.0 * SHOT_NS.to_f64() / 1000000000.0, audio.sfx.harmonic_tick_hz(3), 0.0, -16.0)
-            track.add_harmonic_tick(4.0 * SHOT_NS.to_f64() / 1000000000.0, audio.sfx.harmonic_tick_hz(4), 0.0, -16.0)
+            // Sound Director cues (see director cue_sheet), mastered -14 LUFS.
+            track.add_harmonic_tick(0.0 * SHOT_NS.to_f64() / 1000000000.0, audio.sfx.harmonic_tick_hz(0), 0.0, -24.0)
+            track.add_cinema_impact(0.0 * SHOT_NS.to_f64() / 1000000000.0, 1.0, -14.0)
+            track.add_harmonic_tick(1.0 * SHOT_NS.to_f64() / 1000000000.0, audio.sfx.harmonic_tick_hz(1), 0.0, -24.0)
+            track.whoosh(1 * SHOT_NS - 240000000, 480.0, 500.0, 2400.0, -0.5, 0.5, audio.sfx.FoleyLevel.Shimmer)
+            track.add_anticipation_riser(1.0 * SHOT_NS.to_f64() / 1000000000.0, 0.32, -24.0)
+            track.lock_hit(1 * SHOT_NS, 1568.0, 0.0, audio.sfx.FoleyLevel.Accent)
+            track.add_cinema_impact(1.0 * SHOT_NS.to_f64() / 1000000000.0, 0.9, -16.0)
+            track.add_harmonic_tick(2.0 * SHOT_NS.to_f64() / 1000000000.0, audio.sfx.harmonic_tick_hz(2), 0.0, -24.0)
+            track.whoosh(2 * SHOT_NS - 90000000, 180.0, 700.0, 3200.0, -0.4, 0.4, audio.sfx.FoleyLevel.Shimmer)
+            track.cascade_tick(2 * SHOT_NS, 0, -0.3, audio.sfx.FoleyLevel.Tactile)
+            track.cascade_tick(2 * SHOT_NS + 400000000, 1, 0.0, audio.sfx.FoleyLevel.Tactile)
+            track.cascade_tick(2 * SHOT_NS + 800000000, 2, 0.3, audio.sfx.FoleyLevel.Tactile)
+            track.chime(2 * SHOT_NS + 800000000, 1567.98, 700.0, 0.08, 0.2, 0.12)
+            track.add_harmonic_tick(3.0 * SHOT_NS.to_f64() / 1000000000.0, audio.sfx.harmonic_tick_hz(3), 0.0, -24.0)
+            track.whoosh(3 * SHOT_NS - 240000000, 480.0, 500.0, 2400.0, -0.5, 0.5, audio.sfx.FoleyLevel.Shimmer)
+            track.whoosh(3 * SHOT_NS, 900.0, 400.0, 1400.0, -0.6, 0.6, audio.sfx.FoleyLevel.Bed)
+            track.add_harmonic_tick(3.0 * SHOT_NS.to_f64() / 1000000000.0 + 0.6, audio.sfx.harmonic_tick_hz(3 + 2), 0.3, -20.0)
+            track.add_harmonic_tick(4.0 * SHOT_NS.to_f64() / 1000000000.0, audio.sfx.harmonic_tick_hz(4), 0.0, -24.0)
+            track.add_anticipation_riser(4.0 * SHOT_NS.to_f64() / 1000000000.0, 0.32, -24.0)
+            track.verify_chime(4 * SHOT_NS, audio.sfx.FoleyLevel.Hero)
+            track.add_cinema_impact(4.0 * SHOT_NS.to_f64() / 1000000000.0, 0.8, -15.0)
             bloodshot.write_wav_i16(wav, track.master_clean(-14.0, -1.0))?
             [bloodshot.AudioClip.single(wav)]
         }

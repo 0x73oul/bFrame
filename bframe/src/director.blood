@@ -145,6 +145,40 @@ pub fn evaluate_shot(p: Project, shot: Shot) -> Vec<str> {
     findings
 }
 
+// Sound Director: deterministic cue sheet, one entry per shot.
+// The bridge renders these cues into the film's beat-grid track;
+// levels are calibrated foley roles, mastered to -14 LUFS.
+pub fn cue_sheet(p: Project) -> Vec<str> {
+    let cues: Vec<str> = []
+    for i in 0..p.shots.len() {
+        let shot = p.shots[i]
+        let cue = match shot.kind {
+            "hook" => "cinema impact + harmonic tick"
+            "reveal" => "anticipation riser -> lock hit + impact"
+            "detail" => "cascade ticks x3 + glass chime"
+            "lifestyle" => "soft whoosh + harmonic tick"
+            "endcard" => "riser -> verify chime + impact"
+            _ => "lock hit + harmonic tick"
+        }
+        let trans = match shot.transition_in {
+            "dissolve" => "long whoosh in"
+            "wipe" => "fast whoosh in"
+            "fade" => "no transition cue"
+            _ => "short whoosh in"
+        }
+        cues.push("${shot.id}: $cue; $trans")
+    }
+    cues
+}
+
+test "cue sheet covers every shot" {
+    let project = direct("Time, perfected", "Nova Watch", 15.0)
+    let cues = cue_sheet(project)
+    assert cues.len() == 5
+    assert cues[1].contains("riser")
+    assert cues[4].contains("chime")
+}
+
 test "direct compile evaluate round trip" {
     let project = direct("Time, perfected", "Nova Watch", 15.0)
     assert project.shots.len() == 5

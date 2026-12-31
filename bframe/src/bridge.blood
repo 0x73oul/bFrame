@@ -95,8 +95,45 @@ pub fn generate_film(p: bloodframe.director.Project, film_name: str) -> str {
     out.push("    let clips: Vec<bloodshot.AudioClip> = match path {\n")
     out.push("        .Some(wav) => {\n")
     out.push("            let track = audio.sfx.Track.new(SHOTS * SHOT_NS, 48000u32)\n")
+    out.push("            // Sound Director cues (see director cue_sheet), mastered -14 LUFS.\n")
     for i in 0..p.shots.len() {
-        out.push("            track.add_harmonic_tick(${i}.0 * SHOT_NS.to_f64() / 1000000000.0, audio.sfx.harmonic_tick_hz($i), 0.0, -16.0)\n")
+        let shot = p.shots[i]
+        let t_s = "${i}.0 * SHOT_NS.to_f64() / 1000000000.0"
+        let t_ns = "${i} * SHOT_NS"
+        // Pulse under every shot.
+        out.push("            track.add_harmonic_tick($t_s, audio.sfx.harmonic_tick_hz($i), 0.0, -24.0)\n")
+        // Transition whoosh into the shot.
+        if i > 0 {
+            if shot.transition_in == "dissolve" {
+                out.push("            track.whoosh($t_ns - 240000000, 480.0, 500.0, 2400.0, -0.5, 0.5, audio.sfx.FoleyLevel.Shimmer)\n")
+            } else if shot.transition_in == "wipe" {
+                out.push("            track.whoosh($t_ns - 120000000, 240.0, 900.0, 4200.0, -0.8, 0.8, audio.sfx.FoleyLevel.Tactile)\n")
+            } else if shot.transition_in != "fade" {
+                out.push("            track.whoosh($t_ns - 90000000, 180.0, 700.0, 3200.0, -0.4, 0.4, audio.sfx.FoleyLevel.Shimmer)\n")
+            }
+        }
+        // Kind cue.
+        if shot.kind == "hook" {
+            out.push("            track.add_cinema_impact($t_s, 1.0, -14.0)\n")
+        } else if shot.kind == "reveal" {
+            out.push("            track.add_anticipation_riser($t_s, 0.32, -24.0)\n")
+            out.push("            track.lock_hit($t_ns, 1568.0, 0.0, audio.sfx.FoleyLevel.Accent)\n")
+            out.push("            track.add_cinema_impact($t_s, 0.9, -16.0)\n")
+        } else if shot.kind == "detail" {
+            out.push("            track.cascade_tick($t_ns, 0, -0.3, audio.sfx.FoleyLevel.Tactile)\n")
+            out.push("            track.cascade_tick($t_ns + 400000000, 1, 0.0, audio.sfx.FoleyLevel.Tactile)\n")
+            out.push("            track.cascade_tick($t_ns + 800000000, 2, 0.3, audio.sfx.FoleyLevel.Tactile)\n")
+            out.push("            track.chime($t_ns + 800000000, 1567.98, 700.0, 0.08, 0.2, 0.12)\n")
+        } else if shot.kind == "lifestyle" {
+            out.push("            track.whoosh($t_ns, 900.0, 400.0, 1400.0, -0.6, 0.6, audio.sfx.FoleyLevel.Bed)\n")
+            out.push("            track.add_harmonic_tick($t_s + 0.6, audio.sfx.harmonic_tick_hz($i + 2), 0.3, -20.0)\n")
+        } else if shot.kind == "endcard" {
+            out.push("            track.add_anticipation_riser($t_s, 0.32, -24.0)\n")
+            out.push("            track.verify_chime($t_ns, audio.sfx.FoleyLevel.Hero)\n")
+            out.push("            track.add_cinema_impact($t_s, 0.8, -15.0)\n")
+        } else {
+            out.push("            track.lock_hit($t_ns, 1318.5, 0.0, audio.sfx.FoleyLevel.Accent)\n")
+        }
     }
     out.push("            bloodshot.write_wav_i16(wav, track.master_clean(-14.0, -1.0))?\n")
     out.push("            [bloodshot.AudioClip.single(wav)]\n        }\n        .None => []\n    }\n")
@@ -144,6 +181,9 @@ test "bridge generates film source" {
     assert source.contains("shot-2-reveal")
     assert source.contains("Nova Watch")
     assert source.contains("master_clean(-14.0, -1.0)")
+    assert source.contains("add_anticipation_riser")
+    assert source.contains("verify_chime")
+    assert source.contains("cascade_tick")
 }
 
 // Variant axes: headlines x formats x offers, one film per cell.
