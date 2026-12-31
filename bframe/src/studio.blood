@@ -34,6 +34,7 @@ enum Msg {
     Evaluate, Loop, Bridge, SaveProject, OpenProject, Undo
     RenderPreview, RenderFinal, RenderStill, PollRender
     PlayPause, Tick, PrevShot, NextShot
+    Scrub(f32), SetDurF(f32), SetSppF(f32)
 }
 
 // ---------------------------------------------------------------- palette
@@ -60,17 +61,9 @@ fn section(mut v: ui.View<Msg>, key: str, label: str) {
     v.text(key, label, st_text(mut v, 11.0, ui.FACE_SEMIBOLD, c_muted()))
 }
 fn btn(mut v: ui.View<Msg>, key: str, label: str, primary: bool, move msg: Msg) {
-    let fill = if primary { c_accent() } else { c_panel2() }
-    let ink = if primary { c_bg() } else { c_ink() }
-    let box_style = v.style(ui.Style {
-        bg: .Some(fill), hover_bg: .Some(if primary { c_accent() } else { c_line() })
-        radius: 8.0, border: .Some(if primary { c_accent() } else { c_line() }), border_w: 1.0
-        pad: ui.Insets { left: 12.0, top: 7.0, right: 12.0, bottom: 7.0, specified: true }
-    })
-    v.col(key, ui.Box { w: .Hug, style: box_style }) { mut v =>
-        v.text("label", label, st_text(mut v, 12.5, ui.FACE_SEMIBOLD, ink))
-        v.on_click(msg)
-    }
+    ui.kit.button(mut v, key, label, ui.kit.ButtonStyle {
+        kind: if primary { .Primary } else { .Secondary }, size: .Md, radius: 8.0
+    }, ui.tokens.Theme.Dark, msg)
 }
 fn chip(mut v: ui.View<Msg>, key: str, label: str, active: bool, move msg: Msg) {
     let box_style = v.style(ui.Style {
@@ -230,6 +223,9 @@ fn draw_sidebar(s: State, mut v: ui.View<Msg>) {
             v.text("spp_val", "${s.spp}", st_text(mut v, 13.0, ui.FACE_SEMIBOLD, c_ink()))
             btn(mut v, "spp_up", "+", false, .SppStep(4))
         }
+        ui.kit.slider(mut v, "spp_slider", "Preview spp", s.spp.to_f32(),
+            ui.kit.SliderSpec { min: 1.0, max: 64.0, step: 1.0, width: 220.0 },
+            ui.tokens.Theme.Dark, { t => Msg.SetSppF(t) })
         field(mut v, "f_path", "Project path", s.path, { move t => Msg.PathChanged(t) })
       }
     }
@@ -267,6 +263,9 @@ fn draw_center(s: State, mut v: ui.View<Msg>) {
                 v.text("pos", "${cur_ix + 1}/${s.project.shots.len()} · ${fmt1(s.playhead_s)}s / ${fmt1(s.project.duration_s)}s",
                     st_text(mut v, 11.5, ui.FACE_REGULAR, c_muted()))
             }
+            ui.kit.slider(mut v, "scrub", "Playhead", s.playhead_s.to_f32(),
+                ui.kit.SliderSpec { min: 0.0, max: s.project.duration_s.to_f32(), step: 0.05, width: 780.0 },
+                ui.tokens.Theme.Dark, { t => Msg.Scrub(t) })
         }
         let log_panel = st_panel(mut v, c_panel())
         v.col("logbox", ui.Box { w: .Fill, h: .Fill, gap: 6.0, style: log_panel }) { mut v =>
@@ -386,8 +385,11 @@ fn draw_inspector(s: State, mut v: ui.View<Msg>) {
             btn(mut v, "dur_down", "−0.5s", false, .ShotDur(-0.5))
             v.text("dur_val", "${fmt1(shot.duration_s)}s", st_text(mut v, 15.0, ui.FACE_SEMIBOLD, c_ink()))
             btn(mut v, "dur_up", "+0.5s", false, .ShotDur(0.5))
-            chip(mut v, "lock_chip", if shot.locked { "🔒 locked" } else { "unlocked" }, shot.locked, .ToggleLock)
+            ui.kit.switch_compact(mut v, "lock_switch", "Locked", shot.locked, .ToggleLock, ui.tokens.Theme.Dark)
         }
+        ui.kit.slider(mut v, "dur_slider", "Duration", shot.duration_s.to_f32(),
+            ui.kit.SliderSpec { min: 0.5, max: 8.0, step: 0.1, width: 260.0 },
+            ui.tokens.Theme.Dark, { t => Msg.SetDurF(t) })
         section(mut v, "s_edit", "EDIT")
         v.row("edit_row", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
             btn(mut v, "move_l", "←", false, .MoveShot(-1))
@@ -529,6 +531,20 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg>
                 cmds.after(std.time.Duration { ns: 100000000 }, .Tick)
             }
         }
+        .Scrub(t) => {
+            s.playhead_s = t.to_f64()
+            let (ix, _) = shot_at(s, s.playhead_s)
+            s.shot_ix = ix
+        }
+        .SetDurF(d) => {
+            let next = d.to_f64()
+            if next >= 0.5 && next <= 12.0 {
+                s.project.shots[s.shot_ix].duration_s = next
+                retime(mut s)
+                s.dirty = true
+            }
+        }
+        .SetSppF(v) => s.spp = v.to_u64()
         .PrevShot => {
             if s.shot_ix > 0 { s.shot_ix = s.shot_ix - 1 }
             s.playhead_s = shot_start(s, s.shot_ix)
