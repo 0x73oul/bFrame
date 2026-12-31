@@ -125,3 +125,76 @@ test "bridge generates film source" {
     assert source.contains("Nova Watch")
     assert source.contains("master_clean(-14.0, -1.0)")
 }
+
+// Variant axes: headlines x formats x offers, one film per cell.
+// Same deterministic indexing as the kernel variant system.
+pub struct VariantSpec {
+    pub headlines: Vec<str> = []
+    pub formats: Vec<Vec<u64>> = []
+    pub offers: Vec<str> = []
+}
+
+pub fn variant_count(spec: VariantSpec) -> u64 {
+    let h = if spec.headlines.len() == 0 { 1 } else { spec.headlines.len() }
+    let f = if spec.formats.len() == 0 { 1 } else { spec.formats.len() }
+    let o = if spec.offers.len() == 0 { 1 } else { spec.offers.len() }
+    h * f * o
+}
+
+pub fn generate_variant(p: bloodframe.director.Project, spec: VariantSpec, variant: u64, film_name: str) -> str {
+    let offers = if spec.offers.len() == 0 { 1 } else { spec.offers.len() }
+    let formats = if spec.formats.len() == 0 { 1 } else { spec.formats.len() }
+    let offer_ix = variant % offers
+    let format_ix = variant / offers % formats
+    let headline_ix = variant / (offers * formats)
+    let project = p.clone()
+    if spec.headlines.len() > 0 && headline_ix < spec.headlines.len() {
+        project.shots[0].headline = spec.headlines[headline_ix].clone()
+    }
+    if spec.offers.len() > 0 && offer_ix < spec.offers.len() {
+        let last = project.shots.len() - 1
+        project.shots[last].headline = "${p.product} — ${spec.offers[offer_ix]}"
+    }
+    let source = generate_film(project, film_name)
+    if spec.formats.len() > 0 && format_ix < spec.formats.len() {
+        let w = spec.formats[format_ix][0]
+        let h = spec.formats[format_ix][1]
+        return replace_once(source, "bloodshot.CanvasSpec.hd1080p60()",
+            "bloodshot.CanvasSpec.hd1080p60().with_size_px(bloodshot.EvenPx(${w}u32), bloodshot.EvenPx(${h}u32))")
+    }
+    source
+}
+
+fn replace_once(text: str, needle: str, replacement: str) -> str {
+    let hay = std.bytes.of_str(text)
+    let nee = std.bytes.of_str(needle)
+    for i in 0..hay.len() - nee.len() + 1 {
+        let ok = true
+        for j in 0..nee.len() {
+            if hay[i + j] != nee[j] { ok = false; break }
+        }
+        if ok {
+            let out = text[0..i].clone()
+            out.push(replacement)
+            out.push(text[i + nee.len()..text.len()])
+            return out
+        }
+    }
+    text.clone()
+}
+
+test "variant axes generate distinct films" {
+    let project = bloodframe.director.direct("Time, perfected", "Nova Watch", 15.0)
+    let spec = VariantSpec {
+        headlines: ["Time, perfected", "Own every second"]
+        formats: [[1920, 1080], [1080, 1920]]
+        offers: ["$499", "$449"]
+    }
+    assert variant_count(spec) == 8
+    let a = generate_variant(project, spec, 0, "bframe_v0")
+    let b = generate_variant(project, spec, 7, "bframe_v7")
+    assert a.contains("1920u32")
+    assert b.contains("1080u32), bloodshot.EvenPx(1920u32)")
+    assert b.contains("Own every second")
+    assert b.contains("$449")
+}

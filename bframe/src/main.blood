@@ -14,6 +14,22 @@ pub fn main() -> u8 {
             }
             return 1
         }
+        if args.len() >= 4 && args[0] == "--variants" {
+            let project = bloodframe.director.direct(args[1], args[2], 15.0)
+            let spec = bloodframe.bridge.VariantSpec {
+                headlines: [args[1].clone(), "Own every second"]
+                formats: [[1920, 1080], [1080, 1920], [1080, 1080]]
+                offers: ["$499", "$449"]
+            }
+            let count = bloodframe.bridge.variant_count(spec)
+            let mkdir_result: Option<std.sys.Output> = try std.sys.Process.run(std.sys.shell_command("mkdir -p ${args[3]}"))
+            for variant in 0..count {
+                let source = bloodframe.bridge.generate_variant(project, spec, variant, "bframe_variant_$variant")
+                let _ = try std.sys.Fs.write("${args[3]}/variant-$variant.blood", std.bytes.of_str(source))
+            }
+            let _ = try std.sys.Stdio.write_out("wrote $count variant films to ${args[3]}\n")
+            return 0
+        }
         if args.len() >= 1 && args[0] == "--mcp" {
             let input_opt: Option<std.bytes.Bytes> = try std.sys.Stdio.read_all_bytes(16777216)
             let input: Vec<u8> = []
