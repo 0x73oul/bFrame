@@ -4,14 +4,61 @@
 #     pull, re-apply bFrame wiring, refresh pinned toolchain/pkg when the
 #     pin moved, rebuild layer CLI, regenerate demo film, verify.
 #     (scripts/bframe-update.sh --help for options)
+#   ./scripts/bframe demo [FILM] [FILM_ARGS...]
+#     Build and run a built-in film (celadon, copper_relay, bframe_nova).
+#     With no film args, renders the registry default still. The demo
+#     registry lives in src/cli/bloodshot.blood (standalone CLI); this
+#     wrapper mirrors its defaults through the engine build path.
 #   ./scripts/bframe <anything else>          delegates to the Bloodshot
-#     engine CLI (MIT base): build|render|verify|demo|check|...
+#     engine CLI (MIT base): build|render|verify|check|...
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 case "${1:-}" in
   setup|update)
     # Via bash explicitly: snapshot pushes may not preserve the exec bit.
     exec bash "$ROOT/scripts/bframe-update.sh" "$@"
+    ;;
+  demo)
+    shift
+    film="bframe_nova"
+    case "${1:-}" in
+      celadon|copper_relay|bframe_nova) film="$1"; shift ;;
+      -h|--help)
+        cat <<'USAGE'
+usage: ./scripts/bframe demo [FILM] [FILM_ARGS...]
+
+Films: celadon, copper_relay, bframe_nova (default)
+No film args renders the default still:
+  celadon       celadon.png at f57
+  copper_relay  copper_relay.png at f92
+  bframe_nova   bframe_nova.png at f180
+
+Examples:
+  ./scripts/bframe demo bframe_nova
+  ./scripts/bframe demo bframe_nova --still nova.png --at f180
+  ./scripts/bframe demo bframe_nova -o nova.mp4
+  ./scripts/bframe demo celadon --params
+USAGE
+        exit 0
+        ;;
+      "") ;;
+      --*) ;;  # film args for the default film
+      *)
+        echo "bframe demo: unknown demo '$1' (available: celadon, copper_relay, bframe_nova)" >&2
+        echo "Run './scripts/bframe demo --help' for usage." >&2
+        exit 1
+        ;;
+    esac
+    if [[ $# -eq 0 ]]; then
+      case "$film" in
+        celadon) set -- --still celadon.png --at f57 ;;
+        copper_relay) set -- --still copper_relay.png --at f92 ;;
+        bframe_nova) set -- --still bframe_nova.png --at f180 ;;
+      esac
+      echo "bframe demo: rendering $film -> $2 (frame ${4#f}; pass --help for options)"
+    fi
+    "$ROOT/scripts/bloodshot" build "$film"
+    exec "$ROOT/target/$film" "$@"
     ;;
   *)
     exec "$ROOT/scripts/bloodshot" "$@"
