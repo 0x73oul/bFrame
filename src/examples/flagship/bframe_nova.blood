@@ -16,7 +16,7 @@ priv fn hero() -> bloodshot.Mesh3D {
 }
 
 // Render quality dials: defaults are final-render quality (slow).
-// Preview fast: --set spp=8 --set bounces=3 --set denoise=1 --size 960x540 --fps 30
+// Preview fast: --set spp=8 --set bounces=3 --set denoise=1 --layout-size --fps 30
 @derive(Copy)
 priv struct Settings {
     spp: u32

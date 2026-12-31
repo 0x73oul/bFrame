@@ -30,7 +30,7 @@ pub fn generate_film(p: bloodframe.director.Project, film_name: str) -> str {
     out.push("        p(0.66, 0.84), p(0.60, 0.90), p(0.60, 0.96), p(0.52, 1.0)\n")
     out.push("        p(0.30, 1.03), p(0.0, 1.04)\n    ], 144)\n}\n\n")
     out.push("// Render quality dials: defaults are final-render quality (slow).\n")
-    out.push("// Preview fast: --set spp=8 --set bounces=3 --set denoise=1 --size 960x540 --fps 30\n")
+    out.push("// Preview fast: --set spp=8 --set bounces=3 --set denoise=1 --layout-size --fps 30\n")
     out.push("@derive(Copy)\npriv struct Settings {\n    spp: u32\n    bounces: u32\n    denoise: u32\n}\n\n")
     out.push("priv fn controls(mut params: bloodshot.FilmParams) -> Settings fails { bloodshot.Error } {\n")
     out.push("    let spp = params.integer(bloodshot.IntParam {\n        name: \"spp\", domain: .Look, initial: 48, min: 1, max: 512\n        help: \"Path-trace samples per pixel (preview: 8, final: 48)\"\n    })?\n")

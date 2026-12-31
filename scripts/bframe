@@ -66,11 +66,11 @@ USAGE
     done
     if [[ $preview == 1 && "$film" == bframe_nova ]]; then
       set -- ${film_args[@]+"${film_args[@]}"} \
-        --set spp=8 --set bounces=3 --set denoise=1 --size 960x540 --fps 30
+        --set spp=8 --set bounces=3 --set denoise=1 --layout-size --fps 30
       echo "bframe demo: preview quality (960x540@30, spp=8) — drop --preview for final"
     elif [[ $preview == 1 ]]; then
       # Engine films have no spp dial; size/fps still cut the cost.
-      set -- ${film_args[@]+"${film_args[@]}"} --size 960x540 --fps 30
+      set -- ${film_args[@]+"${film_args[@]}"} --layout-size --fps 30
       echo "bframe demo: preview size (960x540@30) — drop --preview for final"
     fi
     "$ROOT/scripts/bloodshot" build "$film"
