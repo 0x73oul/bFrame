@@ -64,6 +64,7 @@ pub fn tools_list() -> str {
     out.push("{\"name\":\"bframe_direct\",\"description\":\"Direct a commercial project from a brief\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"brief\":{\"type\":\"string\"},\"product\":{\"type\":\"string\"}},\"required\":[\"brief\",\"product\"]}},")
     out.push("{\"name\":\"bframe_compile\",\"description\":\"Compile a directed project to scene JSON per shot\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"brief\":{\"type\":\"string\"},\"product\":{\"type\":\"string\"}},\"required\":[\"brief\",\"product\"]}},")
     out.push("{\"name\":\"bframe_bridge\",\"description\":\"Generate Bloodshot film code from a brief (path-traced hero)\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"brief\":{\"type\":\"string\"},\"product\":{\"type\":\"string\"}},\"required\":[\"brief\",\"product\"]}},")
+    out.push("{\"name\":\"bframe_loop\",\"description\":\"Bounded evaluation loop: propose, apply, re-evaluate\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"brief\":{\"type\":\"string\"},\"product\":{\"type\":\"string\"}},\"required\":[\"brief\",\"product\"]}},")
     out.push("{\"name\":\"bframe_evaluate\",\"description\":\"Objective evaluation findings for a directed project\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"brief\":{\"type\":\"string\"},\"product\":{\"type\":\"string\"}},\"required\":[\"brief\",\"product\"]}}")
     out.push("]}")
     out
@@ -95,6 +96,9 @@ pub fn handle_line(line: str) -> str {
             joined
         } else if tool == "bframe_bridge" {
             bloodframe.bridge.generate_film(project, "bframe_film")
+        } else if tool == "bframe_loop" {
+            let (_, report) = bloodframe.patch.evaluation_loop(project, 5, false)
+            report
         } else if tool == "bframe_evaluate" {
             let out = ""
             for i in 0..project.shots.len() {

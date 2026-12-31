@@ -20,7 +20,7 @@ pub fn project_hash(p: bloodframe.director.Project) -> str {
     let b = std.bytes.of_str(text)
     let hash: u64 = 1469598103934665603
     for i in 0..b.len() {
-        hash = (hash ^ b[i].to_u64()) * 1099511628211
+        hash = (hash ^ b[i].to_u64()).wrapping_mul(1099511628211)
     }
     "fnv1a-$hash"
 }
@@ -122,4 +122,45 @@ test "patch apply stale locked approval" {
     assert approved_msg.contains("applied")
     let proposals = propose_patches(project)
     assert proposals.len() == 0
+}
+
+// Bounded evaluation loop: propose -> apply -> re-evaluate.
+// Objective patches auto-apply; subjective only when approved.
+// Budget clamped 1..20; stops when no applicable patches remain.
+pub fn evaluation_loop(p: bloodframe.director.Project, budget: u64, approve_subjective: bool) -> (bloodframe.director.Project, str) {
+    let limit = if budget < 1 { 1 } else if budget > 20 { 20 } else { budget }
+    let project = p.clone()
+    let report: str = ""
+    let iteration: u64 = 0
+    for round in 0..limit {
+        iteration = round + 1
+        let proposals = propose_patches(project)
+        let applied: u64 = 0
+        for i in 0..proposals.len() {
+            let (next, msg) = apply_patch(project, proposals[i].clone(), approve_subjective)
+            report.push("iter $iteration: ${proposals[i].kind} ${proposals[i].shot_id}.${proposals[i].field} -> $msg\n")
+            if msg.contains("applied") {
+                project = next
+                applied = applied + 1
+            }
+        }
+        if applied == 0 {
+            report.push("converged at iteration $iteration (${proposals.len()} proposals, none applicable)\n")
+            return (project, report)
+        }
+    }
+    report.push("budget exhausted after $limit iterations\n")
+    (project, report)
+}
+
+test "evaluation loop converges on seeded issues" {
+    let seeded = bloodframe.director.direct("Time, perfected", "Nova Watch", 15.0)
+    seeded.shots[1].headline = "Nova Watch Series Two — the watch that redefines every second of your day"
+    seeded.shots[2].camera = seeded.shots[1].camera.clone()
+    let (fixed, report) = evaluation_loop(seeded, 5, true)
+    assert report.contains("converged")
+    assert fixed.shots[1].headline.len() <= 42
+    assert propose_patches(fixed).len() == 0
+    let (_, report2) = evaluation_loop(seeded, 5, false)
+    assert report2.contains("approval required")
 }

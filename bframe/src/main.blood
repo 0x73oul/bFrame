@@ -30,6 +30,12 @@ pub fn main() -> u8 {
             let _ = try std.sys.Stdio.write_out("wrote $count variant films to ${args[3]}\n")
             return 0
         }
+        if args.len() >= 3 && args[0] == "--loop" {
+            let project = bloodframe.director.direct(args[1], args[2], 15.0)
+            let (_, report) = bloodframe.patch.evaluation_loop(project, 5, false)
+            let _ = try std.sys.Stdio.write_out(report)
+            return 0
+        }
         if args.len() >= 1 && args[0] == "--mcp" {
             let input_opt: Option<std.bytes.Bytes> = try std.sys.Stdio.read_all_bytes(16777216)
             let input: Vec<u8> = []
