@@ -2,7 +2,7 @@
 /// Scene-JSON kernel, directors, compiler, MCP. See NOTICE.md.
 Package {
     name: "bframe"
-    caps: [.Fs, .Process, .Stdio]
-    test_caps: [.Fs, .Process, .Stdio]
+    caps: [.Fs, .Process, .Stdio, .Env, .Clock]
+    test_caps: [.Fs, .Process, .Stdio, .Env, .Clock]
     deps: []
 }

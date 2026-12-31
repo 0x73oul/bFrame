@@ -1,0 +1,20 @@
+namespace bloodframe.main
+
+// bFrame layer CLI: direct / bridge / mcp.
+pub fn main() -> u8 {
+    provide { std.sys.Host } {
+        let args = std.os.args()
+        if args.len() >= 4 && args[0] == "--bridge" {
+            let project = bloodframe.director.direct(args[1], args[2], 15.0)
+            let source = bloodframe.bridge.generate_film(project, "bframe_nova")
+            let written: Option<()> = try std.sys.Fs.write(args[3], std.bytes.of_str(source))
+            if written is .Some(_) {
+                let _ = try std.sys.Stdio.write_out("wrote ${args[3]} (${source.len()} bytes)\n")
+                return 0
+            }
+            return 1
+        }
+        let _ = try std.sys.Stdio.write_out("usage: bframe --bridge \"brief\" \"Product\" out.blood\n")
+        0
+    }
+}
