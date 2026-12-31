@@ -80,6 +80,47 @@ priv fn camera(shot: u64, local: f32) -> bloodshot.Camera3D {
     bloodshot.Camera3D.photograph(eye, vec3(tx0 + (tx1 - tx0) * e, ty, 0.0), dist, 0.24, focal, stop)
 }
 
+priv fn transition_in(shot: u64) -> u64 {
+    match shot {
+        0 => 0,
+        1 => 1,
+        2 => 0,
+        3 => 1,
+        4 => 2,
+        _ => 0,
+    }
+}
+
+priv fn overlay(mut v: ui.View<bloodshot.PreviewMsg>, key: str, w: f32, alpha: f32, r: u8, g: u8, b: u8) {
+    if alpha <= 0.003 { return }
+    let fill = v.style(ui.Style { bg: .Some(ui.Color.srgb(r, g, b, alpha)) })
+    v.row(key, ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill, justify: .End }) { mut v =>
+        v.col("panel", ui.Box { w: ui.Sizing.Fixed { pt: w }, h: ui.Sizing.Fill, style: fill }) { mut v => }
+    }
+}
+
+priv fn transitions(mut v: ui.View<bloodshot.PreviewMsg>, shot: u64, local: f32, canvas_w: f32) {
+    let shot_s = SHOT_NS.to_f32() / 1000000000.0
+    let head = local * shot_s
+    let tail = (1.0 - local) * shot_s
+    let kind_in = transition_in(shot)
+    let kind_out = if shot + 1 < SHOTS { transition_in(shot + 1) } else { 2 }
+    // Opening fade-in and closing fade-out.
+    if shot == 0 && head < 0.3 { overlay(mut v, "open", canvas_w, 1.0 - head / 0.3, 0u8, 0u8, 0u8) }
+    if shot + 1 >= SHOTS && tail < 0.45 { overlay(mut v, "close", canvas_w, 1.0 - tail / 0.45, 0u8, 0u8, 0u8) }
+    // Head: this shot's transition in.
+    if shot > 0 && kind_in == 2 && head < 0.4 { overlay(mut v, "fade_in", canvas_w, 1.0 - head / 0.4, 0u8, 0u8, 0u8) }
+    if shot > 0 && kind_in == 1 && head < 0.35 { overlay(mut v, "diss_in", canvas_w, 0.85 * (1.0 - head / 0.35), 4u8, 5u8, 8u8) }
+    if shot > 0 && kind_in == 3 && head < 0.45 {
+        let e = head / 0.45
+        overlay(mut v, "wipe_edge", canvas_w * (1.0 - e) + 6.0, 0.9, 232u8, 179u8, 75u8)
+        overlay(mut v, "wipe_panel", canvas_w * (1.0 - e), 1.0, 4u8, 5u8, 8u8)
+    }
+    // Tail: next shot's transition begins here.
+    if shot + 1 < SHOTS && kind_out == 2 && tail < 0.4 { overlay(mut v, "fade_out", canvas_w, 1.0 - tail / 0.4, 0u8, 0u8, 0u8) }
+    if shot + 1 < SHOTS && kind_out == 1 && tail < 0.35 { overlay(mut v, "diss_out", canvas_w, 0.85 * (1.0 - tail / 0.35), 4u8, 5u8, 8u8) }
+}
+
 priv fn expose(r: Film, mut s: bloodshot.Scene3D, shot: u64, local: f32, shutter_s: f32) {
         let open = camera(shot, local)
         let close = camera(shot, local + shutter_s)
@@ -116,8 +157,14 @@ impl bloodshot.Painter for Film {
             })
             let headline = shot_headline(shot)
             let hw = r.headline_ws[shot]
-            let label = bloodshot.TextSpec { y: stage.canvas.h - 70.0, size_pt: 34.0, face: ui.FACE_SEMIBOLD, ink: ui.Color.srgb(242u8, 244u8, 248u8, 1.0) }
+            let shot_s = SHOT_NS.to_f32() / 1000000000.0
+            let head_a = local * shot_s / 0.3
+            let tail_a = (1.0 - local) * shot_s / 0.3
+            let ink_a = if head_a < tail_a { head_a } else { tail_a }
+            let ink_a = if ink_a > 1.0 { 1.0 } else { ink_a }
+            let label = bloodshot.TextSpec { y: stage.canvas.h - 70.0, size_pt: 34.0, face: ui.FACE_SEMIBOLD, ink: ui.Color.srgb(242u8, 244u8, 248u8, ink_a) }
             bloodshot.draw_text(mut v, mut stage, "headline", headline, bloodshot.TextSpec { x: stage.canvas.w * 0.5 - hw * 0.5, ..label })
+            transitions(mut v, shot, local, stage.canvas.w)
         }
     }
 }

@@ -60,6 +60,39 @@ pub fn generate_film(p: bloodframe.director.Project, film_name: str) -> str {
     out.push("    let dist = d0 + (d1 - d0) * e\n")
     out.push("    let eye = vec3(std.f32.sin(angle) * dist, h0 + (h1 - h0) * e, std.f32.cos(angle) * dist)\n")
     out.push("    bloodshot.Camera3D.photograph(eye, vec3(tx0 + (tx1 - tx0) * e, ty, 0.0), dist, 0.24, focal, stop)\n}\n\n")
+    // Transition visuals: 0 cut, 1 dissolve, 2 fade, 3 wipe.
+    out.push("priv fn transition_in(shot: u64) -> u64 {\n    match shot {\n")
+    for i in 0..p.shots.len() {
+        out.push("        $i => ${transition_code(p.shots[i].transition_in)},\n")
+    }
+    out.push("        _ => 0,\n    }\n}\n\n")
+    out.push("priv fn overlay(mut v: ui.View<bloodshot.PreviewMsg>, key: str, w: f32, alpha: f32, r: u8, g: u8, b: u8) {\n")
+    out.push("    if alpha <= 0.003 { return }\n")
+    out.push("    let fill = v.style(ui.Style { bg: .Some(ui.Color.srgb(r, g, b, alpha)) })\n")
+    out.push("    v.row(key, ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill, justify: .End }) { mut v =>\n")
+    out.push("        v.col(\"panel\", ui.Box { w: ui.Sizing.Fixed { pt: w }, h: ui.Sizing.Fill, style: fill }) { mut v => }\n")
+    out.push("    }\n}\n\n")
+    out.push("priv fn transitions(mut v: ui.View<bloodshot.PreviewMsg>, shot: u64, local: f32, canvas_w: f32) {\n")
+    out.push("    let shot_s = SHOT_NS.to_f32() / 1000000000.0\n")
+    out.push("    let head = local * shot_s\n")
+    out.push("    let tail = (1.0 - local) * shot_s\n")
+    out.push("    let kind_in = transition_in(shot)\n")
+    out.push("    let kind_out = if shot + 1 < SHOTS { transition_in(shot + 1) } else { 2 }\n")
+    out.push("    // Opening fade-in and closing fade-out.\n")
+    out.push("    if shot == 0 && head < 0.3 { overlay(mut v, \"open\", canvas_w, 1.0 - head / 0.3, 0u8, 0u8, 0u8) }\n")
+    out.push("    if shot + 1 >= SHOTS && tail < 0.45 { overlay(mut v, \"close\", canvas_w, 1.0 - tail / 0.45, 0u8, 0u8, 0u8) }\n")
+    out.push("    // Head: this shot's transition in.\n")
+    out.push("    if shot > 0 && kind_in == 2 && head < 0.4 { overlay(mut v, \"fade_in\", canvas_w, 1.0 - head / 0.4, 0u8, 0u8, 0u8) }\n")
+    out.push("    if shot > 0 && kind_in == 1 && head < 0.35 { overlay(mut v, \"diss_in\", canvas_w, 0.85 * (1.0 - head / 0.35), 4u8, 5u8, 8u8) }\n")
+    out.push("    if shot > 0 && kind_in == 3 && head < 0.45 {\n")
+    out.push("        let e = head / 0.45\n")
+    out.push("        overlay(mut v, \"wipe_edge\", canvas_w * (1.0 - e) + 6.0, 0.9, 232u8, 179u8, 75u8)\n")
+    out.push("        overlay(mut v, \"wipe_panel\", canvas_w * (1.0 - e), 1.0, 4u8, 5u8, 8u8)\n")
+    out.push("    }\n")
+    out.push("    // Tail: next shot's transition begins here.\n")
+    out.push("    if shot + 1 < SHOTS && kind_out == 2 && tail < 0.4 { overlay(mut v, \"fade_out\", canvas_w, 1.0 - tail / 0.4, 0u8, 0u8, 0u8) }\n")
+    out.push("    if shot + 1 < SHOTS && kind_out == 1 && tail < 0.35 { overlay(mut v, \"diss_out\", canvas_w, 0.85 * (1.0 - tail / 0.35), 4u8, 5u8, 8u8) }\n")
+    out.push("}\n\n")
     out.push("priv fn expose(r: Film, mut s: bloodshot.Scene3D, shot: u64, local: f32, shutter_s: f32) {\n")
     out.push("        let open = camera(shot, local)\n")
     out.push("        let close = camera(shot, local + shutter_s)\n")
@@ -90,8 +123,14 @@ pub fn generate_film(p: bloodframe.director.Project, film_name: str) -> str {
     out.push("                bloom_radius_px: 18.0, vignette: 0.16\n            })\n")
     out.push("            let headline = shot_headline(shot)\n")
     out.push("            let hw = r.headline_ws[shot]\n")
-    out.push("            let label = bloodshot.TextSpec { y: stage.canvas.h - 70.0, size_pt: 34.0, face: ui.FACE_SEMIBOLD, ink: ui.Color.srgb(242u8, 244u8, 248u8, 1.0) }\n")
+    out.push("            let shot_s = SHOT_NS.to_f32() / 1000000000.0\n")
+    out.push("            let head_a = local * shot_s / 0.3\n")
+    out.push("            let tail_a = (1.0 - local) * shot_s / 0.3\n")
+    out.push("            let ink_a = if head_a < tail_a { head_a } else { tail_a }\n")
+    out.push("            let ink_a = if ink_a > 1.0 { 1.0 } else { ink_a }\n")
+    out.push("            let label = bloodshot.TextSpec { y: stage.canvas.h - 70.0, size_pt: 34.0, face: ui.FACE_SEMIBOLD, ink: ui.Color.srgb(242u8, 244u8, 248u8, ink_a) }\n")
     out.push("            bloodshot.draw_text(mut v, mut stage, \"headline\", headline, bloodshot.TextSpec { x: stage.canvas.w * 0.5 - hw * 0.5, ..label })\n")
+    out.push("            transitions(mut v, shot, local, stage.canvas.w)\n")
     out.push("        }\n    }\n}\n\n")
     out.push("priv fn build_scene(path: Option<str>, settings: Settings) -> bloodshot.Scene<Film> needs { std.sys.Fs, bloodshot.TextHost } fails { bloodshot.Error } {\n")
     out.push("    let g = bloodshot.Geometry3D {}\n")
@@ -249,6 +288,19 @@ test "camera language differs by kind" {
     assert source.contains("0.85") // detail macro focal
     assert source.contains("-0.9") // reveal orbit start
     assert camera_params(project.shots[4], 4).contains("8") // endcard deep focus
+}
+
+fn transition_code(name: str) -> u64 {
+    if name == "dissolve" { 1 } else if name == "fade" { 2 } else if name == "wipe" { 3 } else { 0 }
+}
+
+test "transition visuals emitted" {
+    let project = bloodframe.director.direct("Time, perfected", "Nova Watch", 15.0)
+    let source = generate_film(project, "bframe_trans")
+    assert source.contains("transition_in")
+    assert source.contains("wipe_edge")
+    assert transition_code("wipe") == 3
+    assert transition_code("cut") == 0
 }
 
 // Variant axes: headlines x formats x offers, one film per cell.
