@@ -1,0 +1,125 @@
+namespace bloodframe.patch
+
+// Structured patch proposals against stable shot IDs.
+// Objective fixes may auto-apply; subjective suggestions are
+// approval-gated. Base-hash staleness check prevents applying a
+// patch to a project that changed since the proposal.
+
+@derive(std.Json)
+pub struct Patch {
+    pub shot_id: str = ""
+    pub field: str = ""
+    pub value: str = ""
+    pub kind: str = "subjective"
+    pub reason: str = ""
+    pub base_hash: str = ""
+}
+
+pub fn project_hash(p: bloodframe.director.Project) -> str {
+    let text = std.json.encode(p)
+    let b = std.bytes.of_str(text)
+    let hash: u64 = 1469598103934665603
+    for i in 0..b.len() {
+        hash = (hash ^ b[i].to_u64()) * 1099511628211
+    }
+    "fnv1a-$hash"
+}
+
+pub fn apply_patch(p: bloodframe.director.Project, patch: Patch, approved: bool) -> (bloodframe.director.Project, str) {
+    if patch.base_hash != "" && patch.base_hash != project_hash(p) {
+        return (p.clone(), "stale: project changed since proposal (base ${patch.base_hash})")
+    }
+    if patch.kind == "subjective" && !approved {
+        return (p.clone(), "approval required: subjective patch not approved")
+    }
+    let project = p.clone()
+    for i in 0..project.shots.len() {
+        if project.shots[i].id == patch.shot_id {
+            if project.shots[i].locked {
+                return (p.clone(), "locked: shot ${patch.shot_id} is locked")
+            }
+            if patch.field == "headline" {
+                project.shots[i].headline = patch.value.clone()
+            } else if patch.field == "camera" {
+                project.shots[i].camera = patch.value.clone()
+            } else if patch.field == "transition_in" {
+                project.shots[i].transition_in = patch.value.clone()
+            } else if patch.field == "kind" {
+                project.shots[i].kind = patch.value.clone()
+            } else if patch.field == "duration_s" {
+                let parsed: Option<f64> = try std.num.parse_f64(patch.value)
+                if parsed is .Some(d) {
+                    if d < 0.5 { return (p.clone(), "invalid: duration_s must be >= 0.5") }
+                    project.shots[i].duration_s = d
+                } else {
+                    return (p.clone(), "invalid: duration_s not a number")
+                }
+            } else {
+                return (p.clone(), "unknown field: ${patch.field}")
+            }
+            let errors = bloodframe.director.validate_project(project)
+            if errors.len() > 0 {
+                return (p.clone(), "invalid after patch: ${errors[0]}")
+            }
+            return (project, "applied: ${patch.shot_id}.${patch.field} = ${patch.value}")
+        }
+    }
+    (p.clone(), "unknown shot: ${patch.shot_id}")
+}
+
+// Propose fixes from objective evaluation + subjective suggestions,
+// kept distinct. Objective: headline overflow. Subjective: camera
+// variety when adjacent shots repeat a move.
+pub fn propose_patches(p: bloodframe.director.Project) -> Vec<Patch> {
+    let patches: Vec<Patch> = []
+    let base = project_hash(p)
+    for i in 0..p.shots.len() {
+        let shot = p.shots[i]
+        if shot.headline.len() > 42 {
+            patches.push(Patch {
+                shot_id: shot.id.clone(), field: "headline"
+                value: shot.headline[0..42].clone(), kind: "objective"
+                reason: "headline longer than 42 chars risks overflow"
+                base_hash: base.clone()
+            })
+        }
+        if i > 0 && shot.camera == p.shots[i - 1].camera {
+            patches.push(Patch {
+                shot_id: shot.id.clone(), field: "camera"
+                value: if shot.camera == "orbit" { "dolly" } else { "orbit" }
+                kind: "subjective"
+                reason: "adjacent shots repeat camera move ${shot.camera}"
+                base_hash: base.clone()
+            })
+        }
+    }
+    patches
+}
+
+test "patch apply stale locked approval" {
+    let project = bloodframe.director.direct("Time, perfected", "Nova Watch", 15.0)
+    let base = project_hash(project)
+    let patch = Patch {
+        shot_id: "shot-2-reveal", field: "headline", value: "Nova Watch S2"
+        kind: "objective", reason: "rename", base_hash: base.clone()
+    }
+    let (patched, msg) = apply_patch(project, patch, false)
+    assert msg.contains("applied")
+    assert patched.shots[1].headline == "Nova Watch S2"
+    let stale = Patch {
+        shot_id: "shot-2-reveal", field: "headline", value: "X"
+        kind: "objective", reason: "", base_hash: "fnv1a-0"
+    }
+    let (_, stale_msg) = apply_patch(project, stale, false)
+    assert stale_msg.contains("stale")
+    let subjective = Patch {
+        shot_id: "shot-2-reveal", field: "camera", value: "macro"
+        kind: "subjective", reason: "taste", base_hash: base.clone()
+    }
+    let (_, approval_msg) = apply_patch(project, subjective, false)
+    assert approval_msg.contains("approval required")
+    let (_, approved_msg) = apply_patch(project, subjective, true)
+    assert approved_msg.contains("applied")
+    let proposals = propose_patches(project)
+    assert proposals.len() == 0
+}
