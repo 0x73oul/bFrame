@@ -67,7 +67,7 @@ fn btn(mut v: ui.View<Msg>, key: str, label: str, primary: bool, move msg: Msg) 
         radius: 8.0, border: .Some(if primary { c_accent() } else { c_line() }), border_w: 1.0
         pad: ui.Insets { left: 12.0, top: 7.0, right: 12.0, bottom: 7.0, specified: true }
     })
-    v.col(key, ui.Box { style: box_style }) { mut v =>
+    v.col(key, ui.Box { w: .Hug, style: box_style }) { mut v =>
         v.text("label", label, st_text(mut v, 12.5, ui.FACE_SEMIBOLD, ink))
         v.on_click(msg)
     }
@@ -78,7 +78,7 @@ fn chip(mut v: ui.View<Msg>, key: str, label: str, active: bool, move msg: Msg) 
         hover_bg: .Some(if active { c_accent() } else { c_line() })
         radius: 999.0, pad: ui.Insets { left: 10.0, top: 4.0, right: 10.0, bottom: 4.0, specified: true }
     })
-    v.col(key, ui.Box { style: box_style }) { mut v =>
+    v.col(key, ui.Box { w: .Hug, style: box_style }) { mut v =>
         v.text("label", label, st_text(mut v, 11.5, ui.FACE_SEMIBOLD, if active { c_bg() } else { c_muted() }))
         v.on_click(msg)
     }
@@ -155,7 +155,7 @@ fn draw_topbar(s: State, mut v: ui.View<Msg>) {
         v.col("mark", ui.Box { style: mark }) { mut v =>
             v.text("b", "bF", st_text(mut v, 14.0, ui.FACE_BOLD, c_bg()))
         }
-        v.col("titles", ui.Box { gap: 1.0 }) { mut v =>
+        v.col("titles", ui.Box { w: .Fixed { pt: 230.0 }, gap: 1.0 }) { mut v =>
             v.text("app", "bFrame Studio", st_text(mut v, 16.0, ui.FACE_SEMIBOLD, c_ink()))
             v.text("proj", "${s.project.title}${if s.dirty { "  ● unsaved" } else { "" }}",
                 st_text(mut v, 11.0, ui.FACE_REGULAR, c_muted()))
@@ -175,7 +175,8 @@ fn draw_topbar(s: State, mut v: ui.View<Msg>) {
 
 fn draw_sidebar(s: State, mut v: ui.View<Msg>) {
     let panel = st_panel(mut v, c_panel())
-    v.col("sidebar", ui.Box { w: .Fixed { pt: 258.0 }, h: .Fill, gap: 9.0, style: panel }) { mut v =>
+    v.scroll("sidebar", ui.Box { w: .Fixed { pt: 258.0 }, h: .Fill, style: panel }) { mut v =>
+      v.col("sidebar_inner", ui.Box { w: .Fill, gap: 9.0 }) { mut v =>
         section(mut v, "s_brief", "BRIEF")
         field(mut v, "f_product", "Product", s.product, { move t => Msg.ProductChanged(t) })
         field(mut v, "f_brief", "Brief", s.brief, { move t => Msg.BriefChanged(t) })
@@ -230,6 +231,7 @@ fn draw_sidebar(s: State, mut v: ui.View<Msg>) {
             btn(mut v, "spp_up", "+", false, .SppStep(4))
         }
         field(mut v, "f_path", "Project path", s.path, { move t => Msg.PathChanged(t) })
+      }
     }
 }
 
@@ -247,11 +249,11 @@ fn draw_center(s: State, mut v: ui.View<Msg>) {
                 v.space()
                 v.text("tc", timecode(s.playhead_s), st_text(mut v, 12.0, ui.FACE_SEMIBOLD, c_accent()))
             }
-            v.stack("viewport", ui.Box { w: .Fixed { pt: 760.0 }, h: .Fixed { pt: 428.0 } }) { mut v =>
+            v.stack("viewport", ui.Box { w: .Fixed { pt: 820.0 }, h: .Fixed { pt: 461.0 } }) { mut v =>
                 let kind = shot.kind.clone()
                 let prof = profile.clone()
-                v.canvas("preview_canvas", ui.Size { w: 760.0, h: 428.0 },
-                    { mut c, _t => bloodframe.studio_preview.paint(mut c, 760.0, 428.0, kind, prof, local) })
+                v.canvas("preview_canvas", ui.Size { w: 820.0, h: 461.0 },
+                    { mut c, _t => bloodframe.studio_preview.paint(mut c, 820.0, 461.0, kind, prof, local) })
                 v.col("headline_box", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .Center,
                     pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 34.0, specified: true } }) { mut v =>
                     v.text("headline", shot.headline, st_text(mut v, 27.0, ui.FACE_SEMIBOLD, c_ink()))
