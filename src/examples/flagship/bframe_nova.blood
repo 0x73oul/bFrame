@@ -65,10 +65,19 @@ priv const SHOT_NS: u64 = 3000000000
 priv const SHOTS: u64 = 5
 
 priv fn camera(shot: u64, local: f32) -> bloodshot.Camera3D {
-    let angle = -0.7 + shot.to_f32() * 0.45 + local * 0.25
-    let dist = 5.4 - local * 1.1
-    let eye = vec3(std.f32.sin(angle) * dist, 1.55 + local * 0.35, std.f32.cos(angle) * dist)
-    bloodshot.Camera3D.photograph(eye, vec3(0.0, 0.55, 0.0), dist, 0.24, 0.49, 5.6)
+    let (a0, a1, d0, d1, h0, h1, focal, stop, ty, tx0, tx1, ease) = match shot {
+        0 => (-0.7f32, -0.2f32, 6.2f32, 3.772f32, 2.2f32, 1.5f32, 0.35f32, 2.8f32, 0.55f32, 0.0f32, 0.0f32, 1.0f32),
+        1 => (-0.9f32, 0.9f32, 5.0f32, 4.2f32, 1.4f32, 1.9f32, 0.49f32, 4.0f32, 0.55f32, 0.0f32, 0.0f32, 1.0f32),
+        2 => (0.9f32, 1.2f32, 2.6f32, 2.0f32, 1.05f32, 0.95f32, 0.85f32, 2.0f32, 0.85f32, 0.0f32, 0.0f32, 1.0f32),
+        3 => (0.4f32, -0.4f32, 5.6f32, 5.6f32, 1.7f32, 1.7f32, 0.42f32, 5.6f32, 0.55f32, 0.0f32, 0.0f32, 0.0f32),
+        4 => (-0.15f32, 0.0f32, 5.2f32, 5.0f32, 1.55f32, 1.55f32, 0.49f32, 8.0f32, 0.55f32, 0.0f32, 0.0f32, 1.0f32),
+        _ => (-0.7f32, -0.25f32, 5.4f32, 4.3f32, 1.55f32, 1.9f32, 0.49f32, 5.6f32, 0.55f32, 0.0f32, 0.0f32, 1.0f32),
+    }
+    let e = if ease > 0.5 { 1.0 - (1.0 - local) * (1.0 - local) * (1.0 - local) } else { local }
+    let angle = a0 + (a1 - a0) * e
+    let dist = d0 + (d1 - d0) * e
+    let eye = vec3(std.f32.sin(angle) * dist, h0 + (h1 - h0) * e, std.f32.cos(angle) * dist)
+    bloodshot.Camera3D.photograph(eye, vec3(tx0 + (tx1 - tx0) * e, ty, 0.0), dist, 0.24, focal, stop)
 }
 
 priv fn expose(r: Film, mut s: bloodshot.Scene3D, shot: u64, local: f32, shutter_s: f32) {

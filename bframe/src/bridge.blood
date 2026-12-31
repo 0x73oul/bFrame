@@ -46,11 +46,20 @@ pub fn generate_film(p: bloodframe.director.Project, film_name: str) -> str {
     let shot_ns = (p.duration_s / p.shots.len().to_f64() * 1000000000.0).to_u64()
     out.push("priv const SHOT_NS: u64 = $shot_ns\n")
     out.push("priv const SHOTS: u64 = ${p.shots.len()}\n\n")
+    // Camera language: per-shot move from kind + camera field.
+    // (angle0, angle1, dist0, dist1, height0, height1, focal, stop,
+    //  target_y, target_x0, target_x1, ease) ease: 0 linear, 1 settle.
     out.push("priv fn camera(shot: u64, local: f32) -> bloodshot.Camera3D {\n")
-    out.push("    let angle = -0.7 + shot.to_f32() * 0.45 + local * 0.25\n")
-    out.push("    let dist = 5.4 - local * 1.1\n")
-    out.push("    let eye = vec3(std.f32.sin(angle) * dist, 1.55 + local * 0.35, std.f32.cos(angle) * dist)\n")
-    out.push("    bloodshot.Camera3D.photograph(eye, vec3(0.0, 0.55, 0.0), dist, 0.24, 0.49, 5.6)\n}\n\n")
+    out.push("    let (a0, a1, d0, d1, h0, h1, focal, stop, ty, tx0, tx1, ease) = match shot {\n")
+    for i in 0..p.shots.len() {
+        out.push("        $i => ${camera_params(p.shots[i], i)},\n")
+    }
+    out.push("        _ => (-0.7f32, -0.25f32, 5.4f32, 4.3f32, 1.55f32, 1.9f32, 0.49f32, 5.6f32, 0.55f32, 0.0f32, 0.0f32, 1.0f32),\n    }\n")
+    out.push("    let e = if ease > 0.5 { 1.0 - (1.0 - local) * (1.0 - local) * (1.0 - local) } else { local }\n")
+    out.push("    let angle = a0 + (a1 - a0) * e\n")
+    out.push("    let dist = d0 + (d1 - d0) * e\n")
+    out.push("    let eye = vec3(std.f32.sin(angle) * dist, h0 + (h1 - h0) * e, std.f32.cos(angle) * dist)\n")
+    out.push("    bloodshot.Camera3D.photograph(eye, vec3(tx0 + (tx1 - tx0) * e, ty, 0.0), dist, 0.24, focal, stop)\n}\n\n")
     out.push("priv fn expose(r: Film, mut s: bloodshot.Scene3D, shot: u64, local: f32, shutter_s: f32) {\n")
     out.push("        let open = camera(shot, local)\n")
     out.push("        let close = camera(shot, local + shutter_s)\n")
@@ -184,6 +193,62 @@ test "bridge generates film source" {
     assert source.contains("add_anticipation_riser")
     assert source.contains("verify_chime")
     assert source.contains("cascade_tick")
+}
+
+// Shot-kind camera language, modified by the shot's camera field.
+// Returns a generated-code tuple literal (see camera() in the film).
+fn camera_params(shot: bloodframe.director.Shot, ix: u64) -> str {
+    let base_angle = -0.7 + ix.to_f64() * 0.45
+    let a0: f64 = base_angle
+    let a1: f64 = base_angle + 0.45
+    let d0: f64 = 5.4
+    let d1: f64 = 4.3
+    let h0: f64 = 1.55
+    let h1: f64 = 1.9
+    let focal: f64 = 0.49
+    let stop: f64 = 5.6
+    let ty: f64 = 0.55
+    let tx0: f64 = 0.0
+    let tx1: f64 = 0.0
+    let ease: f64 = 1.0
+    if shot.kind == "hook" {
+        a0 = -0.7; a1 = -0.2; d0 = 6.2; d1 = 4.6; h0 = 2.2; h1 = 1.5
+        focal = 0.35; stop = 2.8
+    } else if shot.kind == "reveal" {
+        a0 = -0.9; a1 = 0.9; d0 = 5.0; d1 = 4.2; h0 = 1.4; h1 = 1.9
+        focal = 0.49; stop = 4.0
+    } else if shot.kind == "detail" {
+        a0 = 0.9; a1 = 1.2; d0 = 2.6; d1 = 2.0; h0 = 1.05; h1 = 0.95
+        focal = 0.85; stop = 2.0; ty = 0.85
+    } else if shot.kind == "lifestyle" {
+        a0 = 0.4; a1 = -0.4; d0 = 5.6; d1 = 5.6; h0 = 1.7; h1 = 1.7
+        focal = 0.42; stop = 5.6; ease = 0.0
+    } else if shot.kind == "endcard" {
+        a0 = -0.15; a1 = 0.0; d0 = 5.2; d1 = 5.0; h0 = 1.55; h1 = 1.55
+        focal = 0.49; stop = 8.0
+    }
+    if shot.camera == "push-in" {
+        d1 = d1 * 0.82
+    } else if shot.camera == "orbit" && shot.kind != "reveal" {
+        a1 = a1 + 0.8
+    } else if shot.camera == "macro" && shot.kind != "detail" {
+        d0 = d0 * 0.55; d1 = d1 * 0.55; focal = focal * 1.6; stop = 2.0
+    } else if shot.camera == "dolly" && shot.kind != "lifestyle" {
+        d1 = d0; a1 = a0 + 0.7; ease = 0.0
+    } else if shot.camera == "static" && shot.kind != "endcard" {
+        a1 = a0; d1 = d0; h1 = h0
+    } else if shot.camera == "pan" {
+        tx0 = -0.3; tx1 = 0.3; a1 = a0
+    }
+    "(${a0.to_f32()}f32, ${a1.to_f32()}f32, ${d0.to_f32()}f32, ${d1.to_f32()}f32, ${h0.to_f32()}f32, ${h1.to_f32()}f32, ${focal.to_f32()}f32, ${stop.to_f32()}f32, ${ty.to_f32()}f32, ${tx0.to_f32()}f32, ${tx1.to_f32()}f32, ${ease.to_f32()}f32)"
+}
+
+test "camera language differs by kind" {
+    let project = bloodframe.director.direct("Time, perfected", "Nova Watch", 15.0)
+    let source = generate_film(project, "bframe_cam")
+    assert source.contains("0.85") // detail macro focal
+    assert source.contains("-0.9") // reveal orbit start
+    assert camera_params(project.shots[4], 4).contains("8") // endcard deep focus
 }
 
 // Variant axes: headlines x formats x offers, one film per cell.
