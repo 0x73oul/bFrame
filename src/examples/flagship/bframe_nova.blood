@@ -5,15 +5,10 @@ namespace bloodshot.bframe_nova
 priv fn vec3(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }
 priv fn p(radius: f32, height: f32) -> bloodshot.Profile3D { bloodshot.profile3d(radius, height) }
 
-// Product hero: lathe profile (case, bezel, crown) — replace with your product.
-priv fn hero() -> bloodshot.Mesh3D {
-    bloodshot.Mesh3D.lathe([
-        p(0.0, 0.02), p(0.55, 0.02), p(0.78, 0.06), p(0.92, 0.16)
-        p(0.98, 0.34), p(0.98, 0.52), p(0.92, 0.68), p(0.80, 0.78)
-        p(0.66, 0.84), p(0.60, 0.90), p(0.60, 0.96), p(0.52, 1.0)
-        p(0.30, 1.03), p(0.0, 1.04)
-    ], 144)
-}
+// Product hero profile: watch (multi-part, replace with your product).
+priv fn hero() -> bloodshot.Mesh3D { bloodshot.Mesh3D.lathe([p(0.0, 0.02), p(0.55, 0.02), p(0.78, 0.06), p(0.92, 0.16), p(0.98, 0.34), p(0.98, 0.52), p(0.92, 0.68), p(0.80, 0.78), p(0.66, 0.84), p(0.60, 0.90), p(0.60, 0.96), p(0.52, 1.0), p(0.30, 1.03), p(0.0, 1.04)], 144) }
+priv fn part2() -> bloodshot.Mesh3D { bloodshot.Mesh3D.ring(0.50, 0.62, 0.05, 0.01, 144) }
+priv fn part3() -> bloodshot.Mesh3D { bloodshot.Mesh3D.cylinder(0.09, 0.18, 48, true) }
 
 // Render quality dials: defaults are final-render quality (slow).
 // Preview fast: --set spp=8 --set bounces=3 --set denoise=1 --layout-size --fps 30
@@ -45,7 +40,8 @@ pub struct Film {
     priv headline_ws: [f32; 5]
     priv settings: Settings
     priv hero_id: bloodshot.MeshId
-    priv ring_id: bloodshot.MeshId
+    priv part2_id: bloodshot.MeshId
+    priv part3_id: bloodshot.MeshId
     priv sweep_id: bloodshot.MeshId
     priv card_id: bloodshot.MeshId
 }
@@ -129,12 +125,9 @@ priv fn expose(r: Film, mut s: bloodshot.Scene3D, shot: u64, local: f32, shutter
             denoise_passes: r.settings.denoise, coverage_filter: 0.62
             environment: vec3(0.03, 0.036, 0.045), exposure: 1.12
         })
-        s.instance(r.hero_id, bloodshot.Transform3D {}, bloodshot.Material3D {
-            albedo: vec3(0.72, 0.46, 0.16), metallic: 1.0, roughness: 0.24
-        })
-        s.instance(r.ring_id, bloodshot.Transform3D.at(vec3(0.0, 0.86, 0.0)), bloodshot.Material3D {
-            albedo: vec3(0.85, 0.87, 0.9), metallic: 1.0, roughness: 0.12
-        })
+        s.instance(r.hero_id, bloodshot.Transform3D {}, bloodshot.Material3D { albedo: vec3(0.72, 0.46, 0.16), metallic: 1.0, roughness: 0.24 })
+        s.instance(r.part2_id, bloodshot.Transform3D.at(vec3(0.0, 1.0, 0.0)), bloodshot.Material3D { albedo: vec3(0.85, 0.87, 0.9), metallic: 1.0, roughness: 0.12 })
+        s.instance(r.part3_id, bloodshot.Transform3D.align_y(vec3(1.04, 0.5, 0.0), vec3(1.0, 0.0, 0.0)), bloodshot.Material3D { albedo: vec3(0.72, 0.46, 0.16), metallic: 1.0, roughness: 0.24 })
         s.instance(r.sweep_id, bloodshot.Transform3D {}, bloodshot.Material3D {
             albedo: vec3(0.028, 0.034, 0.05), roughness: 0.7
         })
@@ -217,7 +210,8 @@ priv fn build_scene(path: Option<str>, settings: Settings) -> bloodshot.Scene<Fi
         headline_ws: [bloodshot.exact_advance("Time, perfected", 34.0, ui.FACE_SEMIBOLD), bloodshot.exact_advance("Nova Watch", 34.0, ui.FACE_SEMIBOLD), bloodshot.exact_advance("Crafted in detail", 34.0, ui.FACE_SEMIBOLD), bloodshot.exact_advance("Made for every day", 34.0, ui.FACE_SEMIBOLD), bloodshot.exact_advance("Nova Watch", 34.0, ui.FACE_SEMIBOLD), ]
         settings: settings
         hero_id: g.add(hero())
-        ring_id: g.add(bloodshot.Mesh3D.ring(0.58, 0.64, 0.035, 0.006, 144))
+        part2_id: g.add(part2())
+        part3_id: g.add(part3())
         sweep_id: g.add(bloodshot.Mesh3D.cyclorama(30.0, 10.0, -8.0, 3.6, 12.0))
         card_id: g.add(bloodshot.Mesh3D.panel())
     }

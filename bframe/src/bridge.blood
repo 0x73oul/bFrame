@@ -23,12 +23,11 @@ pub fn generate_film(p: bloodframe.director.Project, film_name: str) -> str {
     out.push("namespace bloodshot.$film_name\n\n")
     out.push("priv fn vec3(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x, y, z) }\n")
     out.push("priv fn p(radius: f32, height: f32) -> bloodshot.Profile3D { bloodshot.profile3d(radius, height) }\n\n")
-    out.push("// Product hero: lathe profile (case, bezel, crown) — replace with your product.\n")
-    out.push("priv fn hero() -> bloodshot.Mesh3D {\n    bloodshot.Mesh3D.lathe([\n")
-    out.push("        p(0.0, 0.02), p(0.55, 0.02), p(0.78, 0.06), p(0.92, 0.16)\n")
-    out.push("        p(0.98, 0.34), p(0.98, 0.52), p(0.92, 0.68), p(0.80, 0.78)\n")
-    out.push("        p(0.66, 0.84), p(0.60, 0.90), p(0.60, 0.96), p(0.52, 1.0)\n")
-    out.push("        p(0.30, 1.03), p(0.0, 1.04)\n    ], 144)\n}\n\n")
+    let profile = hero_profile(p.product)
+    out.push("// Product hero profile: ${profile.name} (multi-part, replace with your product).\n")
+    out.push("priv fn hero() -> bloodshot.Mesh3D { ${profile.hero_mesh} }\n")
+    out.push("priv fn part2() -> bloodshot.Mesh3D { ${profile.part2_mesh} }\n")
+    out.push("priv fn part3() -> bloodshot.Mesh3D { ${profile.part3_mesh} }\n\n")
     out.push("// Render quality dials: defaults are final-render quality (slow).\n")
     out.push("// Preview fast: --set spp=8 --set bounces=3 --set denoise=1 --layout-size --fps 30\n")
     out.push("@derive(Copy)\npriv struct Settings {\n    spp: u32\n    bounces: u32\n    denoise: u32\n}\n\n")
@@ -37,7 +36,7 @@ pub fn generate_film(p: bloodframe.director.Project, film_name: str) -> str {
     out.push("    let bounces = params.integer(bloodshot.IntParam {\n        name: \"bounces\", domain: .Look, initial: 5, min: 1, max: 16\n        help: \"Light bounces (preview: 3, final: 5)\"\n    })?\n")
     out.push("    let denoise = params.integer(bloodshot.IntParam {\n        name: \"denoise\", domain: .Look, initial: 3, min: 0, max: 8\n        help: \"Denoise passes (preview: 1, final: 3)\"\n    })?\n")
     out.push("    Settings { spp: spp.to_u32(), bounces: bounces.to_u32(), denoise: denoise.to_u32() }\n}\n\n")
-    out.push("@derive(Copy)\npub struct Film {\n    priv headline_ws: [f32; ${p.shots.len()}]\n    priv settings: Settings\n    priv hero_id: bloodshot.MeshId\n    priv ring_id: bloodshot.MeshId\n    priv sweep_id: bloodshot.MeshId\n    priv card_id: bloodshot.MeshId\n}\n\n")
+    out.push("@derive(Copy)\npub struct Film {\n    priv headline_ws: [f32; ${p.shots.len()}]\n    priv settings: Settings\n    priv hero_id: bloodshot.MeshId\n    priv part2_id: bloodshot.MeshId\n    priv part3_id: bloodshot.MeshId\n    priv sweep_id: bloodshot.MeshId\n    priv card_id: bloodshot.MeshId\n}\n\n")
     out.push("priv fn shot_headline(ix: u64) -> str {\n    match ix {\n")
     for i in 0..p.shots.len() {
         out.push("        $i => \"${esc(p.shots[i].headline)}\",\n")
@@ -100,10 +99,9 @@ pub fn generate_film(p: bloodframe.director.Project, film_name: str) -> str {
     out.push("            spp: r.settings.spp, bounces: r.settings.bounces, sample_key: .Some(191u64)\n")
     out.push("            denoise_passes: r.settings.denoise, coverage_filter: 0.62\n")
     out.push("            environment: vec3(0.03, 0.036, 0.045), exposure: 1.12\n        })\n")
-    out.push("        s.instance(r.hero_id, bloodshot.Transform3D {}, bloodshot.Material3D {\n")
-    out.push("            albedo: vec3(0.72, 0.46, 0.16), metallic: 1.0, roughness: 0.24\n        })\n")
-    out.push("        s.instance(r.ring_id, bloodshot.Transform3D.at(vec3(0.0, 0.86, 0.0)), bloodshot.Material3D {\n")
-    out.push("            albedo: vec3(0.85, 0.87, 0.9), metallic: 1.0, roughness: 0.12\n        })\n")
+    out.push("        s.instance(r.hero_id, ${profile.hero_transform}, bloodshot.Material3D { ${profile.hero_material} })\n")
+    out.push("        s.instance(r.part2_id, ${profile.part2_transform}, bloodshot.Material3D { ${profile.part2_material} })\n")
+    out.push("        s.instance(r.part3_id, ${profile.part3_transform}, bloodshot.Material3D { ${profile.part3_material} })\n")
     out.push("        s.instance(r.sweep_id, bloodshot.Transform3D {}, bloodshot.Material3D {\n")
     out.push("            albedo: vec3(0.028, 0.034, 0.05), roughness: 0.7\n        })\n")
     out.push("        let up = vec3(0.0, 1.0, 0.0)\n")
@@ -193,7 +191,8 @@ pub fn generate_film(p: bloodframe.director.Project, film_name: str) -> str {
     out.push("]\n")
     out.push("        settings: settings\n")
     out.push("        hero_id: g.add(hero())\n")
-    out.push("        ring_id: g.add(bloodshot.Mesh3D.ring(0.58, 0.64, 0.035, 0.006, 144))\n")
+    out.push("        part2_id: g.add(part2())\n")
+    out.push("        part3_id: g.add(part3())\n")
     out.push("        sweep_id: g.add(bloodshot.Mesh3D.cyclorama(30.0, 10.0, -8.0, 3.6, 12.0))\n")
     out.push("        card_id: g.add(bloodshot.Mesh3D.panel())\n    }\n")
     out.push("    bloodshot.Scene<Film> {\n")
@@ -301,6 +300,122 @@ test "transition visuals emitted" {
     assert source.contains("wipe_edge")
     assert transition_code("wipe") == 3
     assert transition_code("cut") == 0
+}
+
+// Product hero profiles: multi-part procedural product silhouettes
+// selected by product keywords. Materials/transforms are emitted
+// code fragments for the generated film.
+struct HeroProfile {
+    name: str
+    hero_mesh: str
+    hero_transform: str
+    hero_material: str
+    part2_mesh: str
+    part2_transform: str
+    part2_material: str
+    part3_mesh: str
+    part3_transform: str
+    part3_material: str
+}
+
+fn contains_ci(text: str, needle: str) -> bool {
+    let hay = std.bytes.of_str(text)
+    let nee = std.bytes.of_str(needle)
+    if hay.len() < nee.len() { return false }
+    for i in 0..hay.len() - nee.len() + 1 {
+        let ok = true
+        for j in 0..nee.len() {
+            let c = hay[i + j]
+            let lower = if c >= 65 && c <= 90 { c + 32 } else { c }
+            if lower != nee[j] { ok = false; break }
+        }
+        if ok { return true }
+    }
+    false
+}
+
+pub fn hero_profile(product: str) -> HeroProfile {
+    let gold = "albedo: vec3(0.72, 0.46, 0.16), metallic: 1.0, roughness: 0.24"
+    let silver = "albedo: vec3(0.85, 0.87, 0.9), metallic: 1.0, roughness: 0.12"
+    let matte = "albedo: vec3(0.05, 0.055, 0.07), metallic: 0.2, roughness: 0.55"
+    if contains_ci(product, "watch") {
+        return HeroProfile {
+            name: "watch"
+            hero_mesh: "bloodshot.Mesh3D.lathe([p(0.0, 0.02), p(0.55, 0.02), p(0.78, 0.06), p(0.92, 0.16), p(0.98, 0.34), p(0.98, 0.52), p(0.92, 0.68), p(0.80, 0.78), p(0.66, 0.84), p(0.60, 0.90), p(0.60, 0.96), p(0.52, 1.0), p(0.30, 1.03), p(0.0, 1.04)], 144)"
+            hero_transform: "bloodshot.Transform3D {}"
+            hero_material: gold.clone()
+            part2_mesh: "bloodshot.Mesh3D.ring(0.50, 0.62, 0.05, 0.01, 144)"
+            part2_transform: "bloodshot.Transform3D.at(vec3(0.0, 1.0, 0.0))"
+            part2_material: silver.clone()
+            part3_mesh: "bloodshot.Mesh3D.cylinder(0.09, 0.18, 48, true)"
+            part3_transform: "bloodshot.Transform3D.align_y(vec3(1.04, 0.5, 0.0), vec3(1.0, 0.0, 0.0))"
+            part3_material: gold
+        }
+    }
+    if contains_ci(product, "headphone") || contains_ci(product, "earbud") || contains_ci(product, "audio") {
+        return HeroProfile {
+            name: "headphones"
+            hero_mesh: "bloodshot.Mesh3D.ring(0.78, 0.94, 0.16, 0.03, 144)"
+            hero_transform: "bloodshot.Transform3D.align_y(vec3(0.0, 0.95, 0.0), vec3(0.0, 0.0, 1.0))"
+            hero_material: matte.clone()
+            part2_mesh: "bloodshot.Mesh3D.cylinder(0.36, 0.24, 96, true)"
+            part2_transform: "bloodshot.Transform3D.align_y(vec3(-0.86, 0.62, 0.0), vec3(1.0, 0.0, 0.0))"
+            part2_material: "albedo: vec3(0.08, 0.09, 0.11), metallic: 0.4, roughness: 0.35"
+            part3_mesh: "bloodshot.Mesh3D.cylinder(0.36, 0.24, 96, true)"
+            part3_transform: "bloodshot.Transform3D.align_y(vec3(0.86, 0.62, 0.0), vec3(1.0, 0.0, 0.0))"
+            part3_material: "albedo: vec3(0.08, 0.09, 0.11), metallic: 0.4, roughness: 0.35"
+        }
+    }
+    if contains_ci(product, "bottle") || contains_ci(product, "perfume") || contains_ci(product, "fragrance") || contains_ci(product, "serum") {
+        return HeroProfile {
+            name: "bottle"
+            hero_mesh: "bloodshot.Mesh3D.lathe([p(0.0, 0.02), p(0.42, 0.02), p(0.48, 0.08), p(0.48, 1.05), p(0.44, 1.22), p(0.24, 1.38), p(0.20, 1.46), p(0.20, 1.56), p(0.0, 1.56)], 144)"
+            hero_transform: "bloodshot.Transform3D {}"
+            hero_material: "albedo: vec3(0.10, 0.35, 0.38), metallic: 0.0, roughness: 0.08"
+            part2_mesh: "bloodshot.Mesh3D.cylinder(0.23, 0.20, 96, true)"
+            part2_transform: "bloodshot.Transform3D.at(vec3(0.0, 1.66, 0.0))"
+            part2_material: gold
+            part3_mesh: "bloodshot.Mesh3D.ring(0.46, 0.50, 0.52, 0.005, 144)"
+            part3_transform: "bloodshot.Transform3D.at(vec3(0.0, 0.62, 0.0))"
+            part3_material: "albedo: vec3(0.92, 0.88, 0.78), metallic: 0.0, roughness: 0.6"
+        }
+    }
+    if contains_ci(product, "phone") {
+        return HeroProfile {
+            name: "phone"
+            hero_mesh: "bloodshot.Mesh3D.slab(vec3(0.74, 1.5, 0.09), 0.09)"
+            hero_transform: "bloodshot.Transform3D.at(vec3(0.0, 0.82, 0.0))"
+            hero_material: "albedo: vec3(0.04, 0.045, 0.06), metallic: 0.6, roughness: 0.18"
+            part2_mesh: "bloodshot.Mesh3D.cylinder(0.11, 0.04, 64, true)"
+            part2_transform: "bloodshot.Transform3D.align_y(vec3(-0.2, 1.32, -0.06), vec3(0.0, 0.0, 1.0))"
+            part2_material: silver.clone()
+            part3_mesh: "bloodshot.Mesh3D.ring(0.16, 0.20, 0.02, 0.005, 96)"
+            part3_transform: "bloodshot.Transform3D.align_y(vec3(0.0, 0.82, 0.055), vec3(0.0, 0.0, 1.0))"
+            part3_material: gold
+        }
+    }
+    HeroProfile {
+        name: "lathe hero"
+        hero_mesh: "bloodshot.Mesh3D.lathe([p(0.0, 0.02), p(0.55, 0.02), p(0.78, 0.06), p(0.92, 0.16), p(0.98, 0.34), p(0.98, 0.52), p(0.92, 0.68), p(0.80, 0.78), p(0.66, 0.84), p(0.60, 0.90), p(0.60, 0.96), p(0.52, 1.0), p(0.30, 1.03), p(0.0, 1.04)], 144)"
+        hero_transform: "bloodshot.Transform3D {}"
+        hero_material: gold.clone()
+        part2_mesh: "bloodshot.Mesh3D.ring(0.58, 0.64, 0.035, 0.006, 144)"
+        part2_transform: "bloodshot.Transform3D.at(vec3(0.0, 0.86, 0.0))"
+        part2_material: silver.clone()
+        part3_mesh: "bloodshot.Mesh3D.disc(0.72, 96)"
+        part3_transform: "bloodshot.Transform3D.at(vec3(0.0, 0.015, 0.0))"
+        part3_material: matte
+    }
+}
+
+test "hero profiles by product" {
+    assert hero_profile("Nova Watch").name == "watch"
+    assert hero_profile("Aurora Headphones").name == "headphones"
+    assert hero_profile("Lumiere Perfume").name == "bottle"
+    assert hero_profile("Aurora Phone").name == "phone"
+    assert hero_profile("Oranges").name == "lathe hero"
+    let project = bloodframe.director.direct("Silence, engineered", "Aurora Headphones", 15.0)
+    assert generate_film(project, "bframe_hp").contains("headphones")
 }
 
 // Variant axes: headlines x formats x offers, one film per cell.
