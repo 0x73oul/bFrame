@@ -25,8 +25,12 @@ deterministic production engine.
     headlines × formats × offers
   - `src/mcp.blood` — MCP server: bframe_direct / bframe_compile /
     bframe_bridge / bframe_evaluate
-  - `src/studio.blood` — project panel: storyboard, shot inspector,
-    evaluation, bridge button
+  - `src/studio.blood` — professional studio GUI (`./scripts/bframe
+    studio`): brief/product fields, storyboard cards, proportional
+    timeline, full shot inspector (kind/camera/transition/duration/
+    lock, add/duplicate/delete/move), format/fps/accent, undo,
+    evaluation + auto-fix loop, bridge, and background preview/final/
+    still rendering with live log — no terminal needed
   - `src/main.blood` — layer CLI: --bridge, --variants, --mcp
 
 ## Setup and update

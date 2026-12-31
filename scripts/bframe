@@ -9,11 +9,28 @@
 #     With no film args, renders the registry default still. The demo
 #     registry lives in src/cli/bloodshot.blood (standalone CLI); this
 #     wrapper mirrors its defaults through the engine build path.
+#   ./scripts/bframe studio [project.json]    build + open the studio GUI
 #   ./scripts/bframe <anything else>          delegates to the Bloodshot
 #     engine CLI (MIT base): build|render|verify|check|...
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 case "${1:-}" in
+  studio)
+    shift
+    cd "$ROOT"
+    PIN="$(tr -d '[:space:]' < scripts/BLOOD_SHA)"
+    BLOOD=""
+    for cand in .toolchain/blood-*-"${PIN:0:9}"/bin/blood .toolchain/blood-*-"${PIN:0:9}"/bin/blood.exe; do
+      [[ -x "$cand" ]] && BLOOD="$cand" && break
+    done
+    if [[ -z "$BLOOD" ]]; then
+      echo "bframe studio: toolchain not installed; run ./scripts/bframe setup first" >&2
+      exit 1
+    fi
+    mkdir -p target
+    "$BLOOD" build bloodframe.studio.main --release --opt 2 -o target/bframe-studio
+    exec ./target/bframe-studio "$@"
+    ;;
   setup|update)
     # Via bash explicitly: snapshot pushes may not preserve the exec bit.
     exec bash "$ROOT/scripts/bframe-update.sh" "$@"

@@ -1,179 +1,654 @@
 namespace bloodframe.studio
 
-// bFrame studio: project panel over the director IR.
-// Storyboard cards, shot inspector, objective evaluation, and
-// one-click bridge to Bloodshot film code. pkg/ui window.
+// bFrame Studio: professional control surface over the director IR.
+// Everything is controllable here — brief, shots, timing, format,
+// evaluation, bridge, and rendering (background, with live status) —
+// no terminal needed. Launch from the repo root:
+//   blood build bloodframe.studio.main -o target/bframe-studio
+//   ./target/bframe-studio [project.json]
 
 struct State {
-    shot_ix: u64 = 1
-    brief_ix: u64 = 0
-    project_text: str = ""
+    project: bloodframe.director.Project = bloodframe.director.direct("Time, perfected", "Nova Watch", 15.0)
+    brief: str = "Time, perfected"
+    product: str = "Nova Watch"
     path: str = "project.json"
-    status: str = "Directed: Nova Watch — 15s, 5 shots"
+    out_name: str = "nova.mp4"
+    shot_ix: u64 = 1
+    spp: u64 = 8
+    status: str = "Ready — edit the brief, then Direct"
+    log: str = ""
+    dirty: bool = false
+    rendering: bool = false
+    undo: Vec<bloodframe.director.Project> = []
 }
 
-@derive(Eq, Copy) enum Msg {
-    PickShot(u64), PickBrief(u64), Bridge, Evaluate, SaveProject, OpenProject
+enum Msg {
+    BriefChanged(str), ProductChanged(str), PathChanged(str), OutChanged(str)
+    HeadlineChanged(str)
+    Direct, Preset(u64), PickShot(u64)
+    SetKind(str), SetCamera(str), SetTransition(str), ToggleLock
+    ShotDur(f64), AddShot, DuplicateShot, DeleteShot, MoveShot(i64)
+    SetFormat(u64, u64), SetFps(u64), SetAccent(str), SppStep(i64)
+    Evaluate, Loop, Bridge, SaveProject, OpenProject, Undo
+    RenderPreview, RenderFinal, RenderStill, PollRender
 }
 
-fn brief_preset(ix: u64) -> (str, str) {
+// ---------------------------------------------------------------- palette
+fn c_bg() -> ui.Color { ui.Color.srgb(13u8, 15u8, 20u8, 1.0) }
+fn c_panel() -> ui.Color { ui.Color.srgb(24u8, 28u8, 38u8, 1.0) }
+fn c_panel2() -> ui.Color { ui.Color.srgb(31u8, 36u8, 49u8, 1.0) }
+fn c_line() -> ui.Color { ui.Color.srgb(48u8, 55u8, 72u8, 1.0) }
+fn c_accent() -> ui.Color { ui.Color.srgb(232u8, 179u8, 75u8, 1.0) }
+fn c_ink() -> ui.Color { ui.Color.srgb(242u8, 244u8, 248u8, 1.0) }
+fn c_muted() -> ui.Color { ui.Color.srgb(154u8, 167u8, 189u8, 1.0) }
+fn c_good() -> ui.Color { ui.Color.srgb(94u8, 209u8, 140u8, 1.0) }
+fn c_bad() -> ui.Color { ui.Color.srgb(240u8, 110u8, 110u8, 1.0) }
+
+fn st_text(mut v: ui.View<Msg>, size: f32, face: u8, color: ui.Color) -> ui.StyleId {
+    v.style(ui.Style { font: ui.Font.sized(size, face), color: .Some(color) })
+}
+fn st_panel(mut v: ui.View<Msg>, fill: ui.Color) -> ui.StyleId {
+    v.style(ui.Style {
+        bg: .Some(fill), radius: 12.0, border: .Some(c_line()), border_w: 1.0
+        pad: ui.Insets.all(14.0)
+    })
+}
+fn section(mut v: ui.View<Msg>, key: str, label: str) {
+    v.text(key, label, st_text(mut v, 11.0, ui.FACE_SEMIBOLD, c_muted()))
+}
+fn btn(mut v: ui.View<Msg>, key: str, label: str, primary: bool, move msg: Msg) {
+    let fill = if primary { c_accent() } else { c_panel2() }
+    let ink = if primary { c_bg() } else { c_ink() }
+    let box_style = v.style(ui.Style {
+        bg: .Some(fill), hover_bg: .Some(if primary { c_accent() } else { c_line() })
+        radius: 8.0, border: .Some(if primary { c_accent() } else { c_line() }), border_w: 1.0
+        pad: ui.Insets { left: 12.0, top: 7.0, right: 12.0, bottom: 7.0, specified: true }
+    })
+    v.col(key, ui.Box { style: box_style }) { mut v =>
+        v.text("label", label, st_text(mut v, 12.5, ui.FACE_SEMIBOLD, ink))
+        v.on_click(msg)
+    }
+}
+fn chip(mut v: ui.View<Msg>, key: str, label: str, active: bool, move msg: Msg) {
+    let box_style = v.style(ui.Style {
+        bg: .Some(if active { c_accent() } else { c_panel2() })
+        hover_bg: .Some(if active { c_accent() } else { c_line() })
+        radius: 999.0, pad: ui.Insets { left: 10.0, top: 4.0, right: 10.0, bottom: 4.0, specified: true }
+    })
+    v.col(key, ui.Box { style: box_style }) { mut v =>
+        v.text("label", label, st_text(mut v, 11.5, ui.FACE_SEMIBOLD, if active { c_bg() } else { c_muted() }))
+        v.on_click(msg)
+    }
+}
+fn field(mut v: ui.View<Msg>, key: str, label: str, value: str, send: |move str| -> Msg) {
+    let spec = ui.FieldSpec {
+        w: .Fill, h: .Fixed { pt: 34.0 }
+        style: v.style(ui.Style {
+            bg: .Some(c_panel2()), radius: 8.0, border: .Some(c_line()), border_w: 1.0
+            color: .Some(c_ink()), font: ui.Font.sized(13.0, ui.FACE_REGULAR)
+            pad: ui.Insets { left: 10.0, top: 6.0, right: 10.0, bottom: 6.0, specified: true }
+        })
+    }
+    v.field(key, label, value, spec, send)
+}
+fn fmt1(x: f64) -> str {
+    let t = (x * 10.0 + 0.5).to_u64()
+    "${t / 10}.${t % 10}"
+}
+fn preset(ix: u64) -> (str, str) {
     match ix {
         1 => ("Fresh on Monday", "Oranges")
         2 => ("Silence, engineered", "Aurora Headphones")
         _ => ("Time, perfected", "Nova Watch")
     }
 }
+fn kinds() -> Vec<str> { ["hook", "reveal", "detail", "lifestyle", "endcard", "hero"] }
+fn cameras() -> Vec<str> { ["push-in", "orbit", "macro", "dolly", "static", "pan"] }
+fn transitions() -> Vec<str> { ["cut", "dissolve", "fade", "wipe"] }
+fn accents() -> Vec<str> { ["#e8b34b", "#7dd3fc", "#f472b6", "#94a3b8", "#5ed18c"] }
 
-fn project_for(s: State) -> bloodframe.director.Project {
-    if s.project_text != "" {
-        let parsed: Option<bloodframe.director.Project> = try std.json.decode<bloodframe.director.Project>(s.project_text)
-        if parsed is .Some(p) { return p }
-    }
-    let (brief, product) = brief_preset(s.brief_ix)
-    bloodframe.director.direct(brief, product, 15.0)
-}
-
-fn project() -> bloodframe.director.Project {
-    bloodframe.director.direct("Time, perfected", "Nova Watch", 15.0)
-}
-
+// ------------------------------------------------------------------- draw
 fn draw(s: State, mut v: ui.View<Msg>) {
-    let p = project_for(s)
-    let bg = ui.Color.srgb(16u8, 18u8, 24u8, 1.0)
-    let panel = ui.Color.srgb(28u8, 32u8, 42u8, 1.0)
-    let accent = ui.Color.srgb(232u8, 179u8, 75u8, 1.0)
-    let ink = ui.Color.srgb(242u8, 244u8, 248u8, 1.0)
-    let muted = ui.Color.srgb(154u8, 167u8, 189u8, 1.0)
-    let root_style = v.style(ui.Style { bg: .Some(bg), pad: ui.Insets.all(18.0) })
-    let title_style = v.style(ui.Style { font: ui.Font.sized(20.0, ui.FACE_SEMIBOLD), color: .Some(ink) })
-    let muted_style = v.style(ui.Style { font: ui.Font.sized(12.0, ui.FACE_REGULAR), color: .Some(muted) })
-    let card_text = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(ink) })
+    let p = s.project
+    let root_style = v.style(ui.Style { bg: .Some(c_bg()), pad: ui.Insets.all(14.0) })
+    v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 12.0, style: root_style }) { mut v =>
+        draw_topbar(s, mut v)
+        v.row("body", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+            draw_sidebar(s, mut v)
+            draw_center(s, mut v)
+            draw_inspector(s, mut v)
+        }
+        draw_statusbar(s, mut v)
+    }
+}
 
-    v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 14.0, style: root_style }) { mut v =>
-        v.row("topbar", ui.Box { w: .Fill, align: .Center, gap: 12.0 }) { mut v =>
-            v.text("title", "bFrame Studio", title_style)
-            v.text("project", p.title, muted_style)
-            v.space()
-            v.text("status", s.status, muted_style)
+fn draw_topbar(s: State, mut v: ui.View<Msg>) {
+    let bar = st_panel(mut v, c_panel())
+    v.row("topbar", ui.Box { w: .Fill, align: .Center, gap: 10.0, style: bar }) { mut v =>
+        let mark = v.style(ui.Style { bg: .Some(c_accent()), radius: 7.0, pad: ui.Insets.all(7.0) })
+        v.col("mark", ui.Box { style: mark }) { mut v =>
+            v.text("b", "bF", st_text(mut v, 14.0, ui.FACE_BOLD, c_bg()))
         }
-        v.row("briefs", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-            v.text("brief_label", "Brief:", muted_style)
-            for bi in 0..3 {
-                let (brief, product) = brief_preset(bi)
-                let chip_style = v.style(ui.Style {
-                    bg: .Some(if bi == s.brief_ix { accent } else { panel })
-                    radius: 8.0, pad: ui.Insets.all(8.0)
-                })
-                let chip_text = v.style(ui.Style {
-                    font: ui.Font.sized(12.0, ui.FACE_SEMIBOLD)
-                    color: .Some(if bi == s.brief_ix { bg } else { ink })
-                })
-                v.col_ix(bi, ui.Box { style: chip_style }) { mut v =>
-                    v.text("chip", "$product — $brief", chip_text)
-                    v.on_click(Msg.PickBrief(bi))
+        v.col("titles", ui.Box { gap: 1.0 }) { mut v =>
+            v.text("app", "bFrame Studio", st_text(mut v, 17.0, ui.FACE_SEMIBOLD, c_ink()))
+            v.text("proj", "${s.project.title}${if s.dirty { "  ● unsaved" } else { "" }}",
+                st_text(mut v, 11.5, ui.FACE_REGULAR, c_muted()))
+        }
+        v.space()
+        btn(mut v, "undo", "Undo", false, .Undo)
+        btn(mut v, "open", "Open", false, .OpenProject)
+        btn(mut v, "save", "Save", false, .SaveProject)
+        btn(mut v, "eval", "Evaluate", false, .Evaluate)
+        btn(mut v, "loop", "Auto-fix loop", false, .Loop)
+        btn(mut v, "bridge", "Bridge code", false, .Bridge)
+        btn(mut v, "still", "Still", false, .RenderStill)
+        btn(mut v, "preview", if s.rendering { "Rendering…" } else { "▶ Preview" }, true, .RenderPreview)
+        btn(mut v, "final", "Render final", false, .RenderFinal)
+    }
+}
+
+fn draw_sidebar(s: State, mut v: ui.View<Msg>) {
+    let panel = st_panel(mut v, c_panel())
+    v.col("sidebar", ui.Box { w: .Fixed { pt: 292.0 }, h: .Fill, gap: 10.0, style: panel }) { mut v =>
+        section(mut v, "s_brief", "BRIEF")
+        v.text("l_product", "Product", st_text(mut v, 11.5, ui.FACE_REGULAR, c_muted()))
+        field(mut v, "f_product", "Product", s.product, { move t => Msg.ProductChanged(t) })
+        v.text("l_brief", "Brief / headline", st_text(mut v, 11.5, ui.FACE_REGULAR, c_muted()))
+        field(mut v, "f_brief", "Brief", s.brief, { move t => Msg.BriefChanged(t) })
+        v.row("direct_row", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            btn(mut v, "direct", "Direct film", true, .Direct)
+            v.text("dur", "${fmt1(s.project.duration_s)}s · ${s.project.shots.len()} shots",
+                st_text(mut v, 11.5, ui.FACE_REGULAR, c_muted()))
+        }
+        v.row("presets", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+            for i in 0..3 {
+                let (_, product) = preset(i)
+                chip(mut v, "preset_$i", product, s.product == product, .Preset(i))
+            }
+        }
+        section(mut v, "s_format", "FORMAT")
+        v.row("formats", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+            chip(mut v, "fmt_land", "16:9", s.project.width == 1920, .SetFormat(1920, 1080))
+            chip(mut v, "fmt_port", "9:16", s.project.width == 1080 && s.project.height == 1920, .SetFormat(1080, 1920))
+            chip(mut v, "fmt_sq", "1:1", s.project.width == 1080 && s.project.height == 1080, .SetFormat(1080, 1080))
+            chip(mut v, "fmt_hd", "720p", s.project.width == 1280, .SetFormat(1280, 720))
+        }
+        v.row("fps_row", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
+            v.text("l_fps", "FPS", st_text(mut v, 11.5, ui.FACE_REGULAR, c_muted()))
+            chip(mut v, "fps24", "24", s.project.fps == 24, .SetFps(24))
+            chip(mut v, "fps30", "30", s.project.fps == 30, .SetFps(30))
+            chip(mut v, "fps60", "60", s.project.fps == 60, .SetFps(60))
+            v.text("dims", "${s.project.width}×${s.project.height}",
+                st_text(mut v, 11.5, ui.FACE_REGULAR, c_muted()))
+        }
+        section(mut v, "s_accent", "ACCENT")
+        v.row("accents", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            let cols = accents()
+            for i in 0..cols.len() {
+                let active = s.project.accent == cols[i]
+                chip(mut v, "acc_$i", if active { "●" } else { "○" }, active, .SetAccent(cols[i].clone()))
+            }
+            v.text("acc_hex", s.project.accent, st_text(mut v, 11.5, ui.FACE_REGULAR, c_muted()))
+        }
+        section(mut v, "s_render", "RENDER")
+        v.text("l_out", "Output file", st_text(mut v, 11.5, ui.FACE_REGULAR, c_muted()))
+        field(mut v, "f_out", "Output", s.out_name, { move t => Msg.OutChanged(t) })
+        v.row("spp_row", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            v.text("l_spp", "Preview spp", st_text(mut v, 11.5, ui.FACE_REGULAR, c_muted()))
+            btn(mut v, "spp_down", "−", false, .SppStep(-4))
+            v.text("spp_val", "${s.spp}", st_text(mut v, 13.0, ui.FACE_SEMIBOLD, c_ink()))
+            btn(mut v, "spp_up", "+", false, .SppStep(4))
+            v.text("spp_hint", "final = 48", st_text(mut v, 11.0, ui.FACE_REGULAR, c_muted()))
+        }
+        section(mut v, "s_file", "PROJECT FILE")
+        field(mut v, "f_path", "Path", s.path, { move t => Msg.PathChanged(t) })
+        v.text("hint", "Preview: 960×540@30, fast + cool.\nFinal: full format, spp 48 — batch job.",
+            st_text(mut v, 11.0, ui.FACE_REGULAR, c_muted()))
+    }
+}
+
+fn draw_center(s: State, mut v: ui.View<Msg>) {
+    v.col("center", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+        let panel = st_panel(mut v, c_panel())
+        v.col("board", ui.Box { w: .Fill, gap: 10.0, style: panel }) { mut v =>
+            v.row("board_head", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                v.text("board_title", "Storyboard", st_text(mut v, 14.0, ui.FACE_SEMIBOLD, c_ink()))
+                v.space()
+                btn(mut v, "add_shot", "+ Add shot", false, .AddShot)
+            }
+            v.row("cards", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
+                for i in 0..s.project.shots.len() {
+                    draw_card(s, mut v, i)
                 }
             }
         }
-        v.text("sb", "Storyboard", card_text)
-        v.row("storyboard", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
-            for i in 0..p.shots.len() {
-                let shot = p.shots[i]
-                let selected = i == s.shot_ix
-                let card_style = v.style(ui.Style {
-                    bg: .Some(panel), radius: 10.0
-                    border: .Some(if selected { accent } else { panel })
-                    border_w: 2.0, pad: ui.Insets.all(10.0)
-                })
-                v.col_ix(i, ui.Box { w: .Fixed { pt: 210.0 }, h: .Fixed { pt: 118.0 }, gap: 6.0, style: card_style }) { mut v =>
-                    v.text("kind", shot.kind, card_text)
-                    v.text("headline", shot.headline, muted_style)
-                    v.text("meta", "${shot.duration_s}s · ${shot.camera} · ${shot.transition_in}", muted_style)
-                    v.on_click(Msg.PickShot(i))
-                }
-            }
-        }
-        if s.shot_ix < p.shots.len() {
-            let shot = p.shots[s.shot_ix]
-            let findings = bloodframe.director.evaluate_shot(p, shot.clone())
-            v.col("inspector", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-                v.text("insp", "Shot inspector — ${shot.id}", card_text)
-                v.text("insp_meta", "kind ${shot.kind} · camera ${shot.camera} · transition ${shot.transition_in} · locked ${shot.locked}", muted_style)
-                v.text("insp_headline", "Headline: ${shot.headline}", muted_style)
-                v.text("insp_eval", if findings.len() == 0 { "Objective evaluation: clean" } else { "Objective evaluation: ${findings[0]}" }, muted_style)
-            }
-        }
-        v.row("actions", ui.Box { w: .Fill, gap: 10.0, align: .Center }) { mut v =>
-            let btn_style = v.style(ui.Style { bg: .Some(accent), radius: 8.0, pad: ui.Insets.all(10.0) })
-            let btn_text = v.style(ui.Style { font: ui.Font.sized(13.0, ui.FACE_SEMIBOLD), color: .Some(bg) })
-            v.col("bridge_btn", ui.Box { style: btn_style }) { mut v =>
-                v.text("bridge_label", "Bridge to film code", btn_text)
-                v.on_click(.Bridge)
-            }
-            v.col("eval_btn", ui.Box { style: btn_style }) { mut v =>
-                v.text("eval_label", "Evaluate project", btn_text)
-                v.on_click(.Evaluate)
-            }
-            v.col("save_btn", ui.Box { style: btn_style }) { mut v =>
-                v.text("save_label", "Save project", btn_text)
-                v.on_click(.SaveProject)
-            }
-            v.col("open_btn", ui.Box { style: btn_style }) { mut v =>
-                v.text("open_label", "Open project", btn_text)
-                v.on_click(.OpenProject)
+        draw_timeline(s, mut v)
+        let log_panel = st_panel(mut v, c_panel())
+        v.col("logbox", ui.Box { w: .Fill, h: .Fill, gap: 6.0, style: log_panel }) { mut v =>
+            section(mut v, "s_log", "REVIEW / RENDER LOG")
+            v.scroll("logscroll", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.text("log", if s.log == "" { "Evaluate the project or render a preview — results appear here." } else { s.log },
+                    st_text(mut v, 12.0, ui.FACE_REGULAR, c_muted()))
             }
         }
     }
 }
 
-fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg> needs { std.sys.Fs } {
+fn draw_card(s: State, mut v: ui.View<Msg>, i: u64) {
+    let shot = s.project.shots[i]
+    let selected = i == s.shot_ix
+    let card = v.style(ui.Style {
+        bg: .Some(if selected { c_panel2() } else { c_bg() })
+        hover_bg: .Some(c_panel2())
+        radius: 10.0, border: .Some(if selected { c_accent() } else { c_line() })
+        border_w: if selected { 2.0 } else { 1.0 }, pad: ui.Insets.all(10.0)
+    })
+    v.col_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: 132.0 }, gap: 5.0, style: card }) { mut v =>
+        v.row("card_top", ui.Box { w: .Fill, align: .Center }) { mut v =>
+            v.text("num", "${i + 1}", st_text(mut v, 11.0, ui.FACE_BOLD, c_accent()))
+            v.space()
+            v.text("lock", if shot.locked { "🔒" } else { "" }, st_text(mut v, 11.0, ui.FACE_REGULAR, c_muted()))
+        }
+        v.text("kind", shot.kind, st_text(mut v, 13.5, ui.FACE_SEMIBOLD, c_ink()))
+        v.text("headline", shot.headline, st_text(mut v, 12.0, ui.FACE_REGULAR, c_muted()))
+        v.space()
+        v.text("meta", "${fmt1(shot.duration_s)}s · ${shot.camera}", st_text(mut v, 11.0, ui.FACE_REGULAR, c_muted()))
+        v.text("trans", "in: ${shot.transition_in}", st_text(mut v, 11.0, ui.FACE_REGULAR, c_muted()))
+        v.on_click(.PickShot(i))
+    }
+}
+
+fn draw_timeline(s: State, mut v: ui.View<Msg>) {
+    let panel = st_panel(mut v, c_panel())
+    v.col("timeline", ui.Box { w: .Fill, gap: 8.0, style: panel }) { mut v =>
+        v.row("tl_head", ui.Box { w: .Fill, align: .Center }) { mut v =>
+            v.text("tl_title", "Timeline", st_text(mut v, 14.0, ui.FACE_SEMIBOLD, c_ink()))
+            v.space()
+            v.text("tl_total", "${fmt1(s.project.duration_s)}s total",
+                st_text(mut v, 11.5, ui.FACE_REGULAR, c_muted()))
+        }
+        v.row("tl_track", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+            for i in 0..s.project.shots.len() {
+                let shot = s.project.shots[i]
+                let selected = i == s.shot_ix
+                let w = (shot.duration_s / s.project.duration_s * 100.0).to_f32()
+                let seg = v.style(ui.Style {
+                    bg: .Some(if selected { c_accent() } else { c_panel2() })
+                    hover_bg: .Some(if selected { c_accent() } else { c_line() })
+                    radius: 6.0, pad: ui.Insets { left: 8.0, top: 6.0, right: 8.0, bottom: 6.0, specified: true }
+                })
+                v.col_ix(i, ui.Box { w: .Fixed { pt: w * 6.4 }, style: seg }) { mut v =>
+                    v.text("seg_label", "${i + 1} ${shot.kind}",
+                        st_text(mut v, 11.0, ui.FACE_SEMIBOLD, if selected { c_bg() } else { c_muted() }))
+                    v.on_click(.PickShot(i))
+                }
+            }
+        }
+    }
+}
+
+fn draw_inspector(s: State, mut v: ui.View<Msg>) {
+    let panel = st_panel(mut v, c_panel())
+    v.col("inspector", ui.Box { w: .Fixed { pt: 308.0 }, h: .Fill, gap: 10.0, style: panel }) { mut v =>
+        section(mut v, "s_insp", "SHOT INSPECTOR")
+        if s.shot_ix >= s.project.shots.len() {
+            v.text("none", "Select a shot", st_text(mut v, 12.5, ui.FACE_REGULAR, c_muted()))
+            return
+        }
+        let shot = s.project.shots[s.shot_ix]
+        v.text("shot_id", "${s.shot_ix + 1} · ${shot.id}", st_text(mut v, 14.0, ui.FACE_SEMIBOLD, c_ink()))
+        v.text("l_headline", "Headline", st_text(mut v, 11.5, ui.FACE_REGULAR, c_muted()))
+        field(mut v, "f_headline", "Headline", shot.headline, { move t => Msg.HeadlineChanged(t) })
+        section(mut v, "s_kind", "KIND")
+        v.row("kinds", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+            let ks = kinds()
+            for i in 0..3 { chip(mut v, "kind_$i", ks[i], shot.kind == ks[i], .SetKind(ks[i].clone())) }
+        }
+        v.row("kinds2", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+            let ks = kinds()
+            for i in 3..6 { chip(mut v, "kind_$i", ks[i], shot.kind == ks[i], .SetKind(ks[i].clone())) }
+        }
+        section(mut v, "s_camera", "CAMERA")
+        v.row("cams", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+            let cs = cameras()
+            for i in 0..3 { chip(mut v, "cam_$i", cs[i], shot.camera == cs[i], .SetCamera(cs[i].clone())) }
+        }
+        v.row("cams2", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+            let cs = cameras()
+            for i in 3..6 { chip(mut v, "cam_$i", cs[i], shot.camera == cs[i], .SetCamera(cs[i].clone())) }
+        }
+        section(mut v, "s_trans", "TRANSITION IN")
+        v.row("trans", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+            let ts = transitions()
+            for i in 0..ts.len() { chip(mut v, "tr_$i", ts[i], shot.transition_in == ts[i], .SetTransition(ts[i].clone())) }
+        }
+        section(mut v, "s_dur", "DURATION")
+        v.row("dur_row", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            btn(mut v, "dur_down", "−0.5s", false, .ShotDur(-0.5))
+            v.text("dur_val", "${fmt1(shot.duration_s)}s", st_text(mut v, 15.0, ui.FACE_SEMIBOLD, c_ink()))
+            btn(mut v, "dur_up", "+0.5s", false, .ShotDur(0.5))
+            chip(mut v, "lock_chip", if shot.locked { "🔒 locked" } else { "unlocked" }, shot.locked, .ToggleLock)
+        }
+        section(mut v, "s_edit", "EDIT")
+        v.row("edit_row", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
+            btn(mut v, "move_l", "← Move", false, .MoveShot(-1))
+            btn(mut v, "move_r", "Move →", false, .MoveShot(1))
+            btn(mut v, "dup", "Duplicate", false, .DuplicateShot)
+            btn(mut v, "del", "Delete", false, .DeleteShot)
+        }
+        section(mut v, "s_findings", "OBJECTIVE FINDINGS")
+        let findings = bloodframe.director.evaluate_shot(s.project, shot.clone())
+        if findings.len() == 0 {
+            v.text("clean", "✓ clean", st_text(mut v, 12.5, ui.FACE_SEMIBOLD, c_good()))
+        } else {
+            for i in 0..findings.len() {
+                v.text("finding_$i", "• ${findings[i]}", st_text(mut v, 12.0, ui.FACE_REGULAR, c_bad()))
+            }
+        }
+        let errors = bloodframe.director.validate_project(s.project)
+        if errors.len() > 0 {
+            section(mut v, "s_errors", "PROJECT ERRORS")
+            for i in 0..errors.len() {
+                v.text("error_$i", "• ${errors[i]}", st_text(mut v, 12.0, ui.FACE_REGULAR, c_bad()))
+            }
+        }
+    }
+}
+
+fn draw_statusbar(s: State, mut v: ui.View<Msg>) {
+    let bar = v.style(ui.Style {
+        bg: .Some(c_panel()), radius: 10.0, border: .Some(c_line()), border_w: 1.0
+        pad: ui.Insets { left: 14.0, top: 8.0, right: 14.0, bottom: 8.0, specified: true }
+    })
+    v.row("statusbar", ui.Box { w: .Fill, align: .Center, gap: 10.0, style: bar }) { mut v =>
+        v.text("dot", "●", st_text(mut v, 11.0, ui.FACE_REGULAR, if s.rendering { c_accent() } else { c_good() }))
+        v.text("status", s.status, st_text(mut v, 12.0, ui.FACE_REGULAR, c_muted()))
+        v.space()
+        v.text("meta", "${s.project.width}×${s.project.height} · ${s.project.fps}fps · ${fmt1(s.project.duration_s)}s",
+            st_text(mut v, 11.5, ui.FACE_REGULAR, c_muted()))
+    }
+}
+
+// ----------------------------------------------------------------- update
+fn snapshot(mut s: State) {
+    s.undo.push(s.project.clone())
+    if s.undo.len() > 30 {
+        let kept: Vec<bloodframe.director.Project> = []
+        for i in s.undo.len() - 30..s.undo.len() { kept.push(s.undo[i].clone()) }
+        s.undo = kept
+    }
+    s.dirty = true
+}
+fn retime(mut s: State) {
+    let total: f64 = 0.0
+    for i in 0..s.project.shots.len() { total = total + s.project.shots[i].duration_s }
+    s.project.duration_s = total
+}
+fn write_file(path: str, text: str) -> bool needs { std.sys.Fs } {
+    let written: Option<()> = try std.sys.Fs.write(path, std.bytes.of_str(text))
+    written is .Some(_)
+}
+fn read_file(path: str) -> Option<str> needs { std.sys.Fs } {
+    let data: Option<Vec<u8>> = try std.sys.Fs.read(path)
+    if data is .Some(bytes) {
+        let text: Option<str> = try std.text.from_utf8_slice(bytes[..])
+        return text
+    }
+    .None
+}
+fn film_source(s: State) -> str {
+    let spec = bloodframe.bridge.VariantSpec {
+        headlines: [], formats: [[s.project.width, s.project.height]], offers: []
+    }
+    bloodframe.bridge.generate_variant(s.project, spec, 0, "bframe_studio_film")
+}
+fn start_render(mut s: State, move cmds: ui.Cmds<Msg>, label: str, film_args: str)
+    -> ui.Cmds<Msg> needs { std.sys.Fs, std.sys.Process, std.sys.Env }
+{
+    if s.rendering {
+        s.status = "A render is already running — wait for it to finish"
+        return move cmds
+    }
+    if !write_file("src/examples/flagship/bframe_studio_film.blood", film_source(s)) {
+        s.status = "Render failed: cannot write film (launch studio from repo root)"
+        return move cmds
+    }
+    let cmd = "mkdir -p target && nohup sh -c './scripts/bloodshot build bframe_studio_film && ./target/bframe_studio_film $film_args' > target/studio-render.log 2>&1 & echo $$! > target/studio-render.pid"
+    let ran: Option<std.sys.Output> = try std.sys.Process.run(std.sys.shell_command(cmd))
+    if ran is .Some(_) {
+        s.rendering = true
+        s.status = "$label started in background…"
+        s.log = "$label: building film, then rendering. Progress appears here."
+        cmds.after(std.time.Duration { ns: 2000000000 }, .PollRender)
+    } else {
+        s.status = "Render failed to start"
+    }
+    move cmds
+}
+
+fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg>
+    needs { std.sys.Fs, std.sys.Process, std.sys.Env }
+{
     match msg {
-        .PickShot(i) => s.shot_ix = i
-        .PickBrief(i) => {
-            s.brief_ix = i
-            s.project_text = ""
+        .BriefChanged(t) => s.brief = t
+        .ProductChanged(t) => s.product = t
+        .PathChanged(t) => s.path = t
+        .OutChanged(t) => s.out_name = t
+        .HeadlineChanged(t) => {
+            if s.shot_ix < s.project.shots.len() && !s.project.shots[s.shot_ix].locked {
+                s.project.shots[s.shot_ix].headline = t
+                s.dirty = true
+            }
+        }
+        .Preset(i) => {
+            let (brief, product) = preset(i)
+            s.brief = brief
+            s.product = product
+            snapshot(mut s)
+            s.project = bloodframe.director.direct(s.brief, s.product, 15.0)
             s.shot_ix = 1
-            let (brief, product) = brief_preset(i)
-            s.status = "Directed: $product — $brief"
+            s.status = "Directed: ${s.product} — ${s.brief}"
+        }
+        .Direct => {
+            snapshot(mut s)
+            let dur = if s.project.duration_s >= 3.0 { s.project.duration_s } else { 15.0 }
+            s.project = bloodframe.director.direct(s.brief, s.product, dur)
+            s.shot_ix = 1
+            s.status = "Directed ${s.project.shots.len()} shots from brief"
+        }
+        .PickShot(i) => s.shot_ix = i
+        .SetKind(k) => { snapshot(mut s); s.project.shots[s.shot_ix].kind = k }
+        .SetCamera(c) => { snapshot(mut s); s.project.shots[s.shot_ix].camera = c }
+        .SetTransition(t) => { snapshot(mut s); s.project.shots[s.shot_ix].transition_in = t }
+        .ToggleLock => {
+            snapshot(mut s)
+            s.project.shots[s.shot_ix].locked = !s.project.shots[s.shot_ix].locked
+        }
+        .ShotDur(d) => {
+            let next = s.project.shots[s.shot_ix].duration_s + d
+            if next >= 0.5 && next <= 30.0 {
+                snapshot(mut s)
+                s.project.shots[s.shot_ix].duration_s = next
+                retime(mut s)
+            }
+        }
+        .AddShot => {
+            snapshot(mut s)
+            let n = s.project.shots.len() + 1
+            s.project.shots.push(bloodframe.director.Shot {
+                id: "shot-$n-custom", kind: "hero", headline: s.product.clone()
+                duration_s: 3.0, camera: "push-in", transition_in: "cut", locked: false
+            })
+            retime(mut s)
+            s.shot_ix = s.project.shots.len() - 1
+            s.status = "Added shot $n"
+        }
+        .DuplicateShot => {
+            snapshot(mut s)
+            let copy = s.project.shots[s.shot_ix].clone()
+            let shots: Vec<bloodframe.director.Shot> = []
+            for i in 0..s.project.shots.len() {
+                shots.push(s.project.shots[i].clone())
+                if i == s.shot_ix {
+                    let dup = copy.clone()
+                    dup.id = "${copy.id}-copy"
+                    dup.locked = false
+                    shots.push(dup)
+                }
+            }
+            s.project.shots = shots
+            retime(mut s)
+            s.shot_ix = s.shot_ix + 1
+        }
+        .DeleteShot => {
+            if s.project.shots.len() > 1 {
+                snapshot(mut s)
+                let shots: Vec<bloodframe.director.Shot> = []
+                for i in 0..s.project.shots.len() {
+                    if i != s.shot_ix { shots.push(s.project.shots[i].clone()) }
+                }
+                s.project.shots = shots
+                retime(mut s)
+                if s.shot_ix >= s.project.shots.len() { s.shot_ix = s.project.shots.len() - 1 }
+            }
+        }
+        .MoveShot(d) => {
+            let target = s.shot_ix.to_i64() + d
+            if target >= 0 && target < s.project.shots.len().to_i64() {
+                snapshot(mut s)
+                let a = s.project.shots[s.shot_ix].clone()
+                s.project.shots[s.shot_ix] = s.project.shots[target.to_u64()].clone()
+                s.project.shots[target.to_u64()] = a
+                s.shot_ix = target.to_u64()
+            }
+        }
+        .SetFormat(w, h) => { snapshot(mut s); s.project.width = w; s.project.height = h }
+        .SetFps(f) => { snapshot(mut s); s.project.fps = f }
+        .SetAccent(a) => { snapshot(mut s); s.project.accent = a }
+        .SppStep(d) => {
+            let next = s.spp.to_i64() + d
+            if next >= 1 && next <= 64 { s.spp = next.to_u64() }
+        }
+        .Undo => {
+            if s.undo.len() > 0 {
+                let prev = s.undo[s.undo.len() - 1].clone()
+                let kept: Vec<bloodframe.director.Project> = []
+                for i in 0..s.undo.len() - 1 { kept.push(s.undo[i].clone()) }
+                s.undo = kept
+                s.project = prev
+                if s.shot_ix >= s.project.shots.len() { s.shot_ix = 0 }
+                s.status = "Undone"
+            } else {
+                s.status = "Nothing to undo"
+            }
+        }
+        .Evaluate => {
+            let lines: Vec<str> = []
+            let errors = bloodframe.director.validate_project(s.project)
+            for i in 0..errors.len() { lines.push("error: ${errors[i]}") }
+            let clean: u64 = 0
+            for i in 0..s.project.shots.len() {
+                let findings = bloodframe.director.evaluate_shot(s.project, s.project.shots[i].clone())
+                if findings.len() == 0 {
+                    clean = clean + 1
+                    lines.push("✓ ${s.project.shots[i].id} clean")
+                } else {
+                    for j in 0..findings.len() {
+                        lines.push("• ${s.project.shots[i].id}: ${findings[j]}")
+                    }
+                }
+            }
+            let proposals = bloodframe.patch.propose_patches(s.project)
+            lines.push("patch proposals: ${proposals.len()} (Auto-fix loop applies objective ones)")
+            let text = ""
+            for i in 0..lines.len() { text.push("${lines[i]}\n") }
+            s.log = text
+            s.status = "Evaluation: $clean/${s.project.shots.len()} shots clean"
+        }
+        .Loop => {
+            snapshot(mut s)
+            let (fixed, report) = bloodframe.patch.evaluation_loop(s.project, 5, false)
+            s.project = fixed
+            s.log = report
+            s.status = "Auto-fix loop done"
+        }
+        .Bridge => {
+            let source = film_source(s)
+            if write_file("src/examples/flagship/bframe_studio_film.blood", source) {
+                s.status = "Wrote src/examples/flagship/bframe_studio_film.blood (${source.len()} bytes)"
+                s.log = "Film code generated from the current project.\nBuild it with the Preview/Final buttons, or:\n  ./scripts/bframe build bframe_studio_film"
+            } else {
+                s.status = "Bridge failed: launch studio from repo root"
+            }
         }
         .SaveProject => {
-            let text = std.json.encode(project_for(s))
-            let written: Option<()> = try std.sys.Fs.write(s.path, std.bytes.of_str(text))
-            s.status = if written is .Some(_) { "Saved ${s.path}" } else { "Save failed: ${s.path}" }
+            if write_file(s.path, std.json.encode(s.project)) {
+                s.dirty = false
+                s.status = "Saved ${s.path}"
+            } else {
+                s.status = "Save failed: ${s.path}"
+            }
         }
         .OpenProject => {
-            let data: Option<Vec<u8>> = try std.sys.Fs.read(s.path)
-            if data is .Some(bytes) {
-                let text: Option<str> = try std.text.from_utf8_slice(bytes[..])
-                if text is .Some(t) {
-                    let parsed: Option<bloodframe.director.Project> = try std.json.decode<bloodframe.director.Project>(t)
-                    if parsed is .Some(p) {
-                        s.project_text = t
-                        s.status = "Opened ${s.path}: ${p.title}"
-                    } else {
-                        s.status = "Open failed: invalid project JSON"
-                    }
+            let text = read_file(s.path)
+            if text is .Some(t) {
+                let parsed: Option<bloodframe.director.Project> =
+                    try std.json.decode<bloodframe.director.Project>(t)
+                if parsed is .Some(p) {
+                    snapshot(mut s)
+                    s.product = p.product.clone()
+                    s.project = p
+                    s.shot_ix = 0
+                    s.dirty = false
+                    s.status = "Opened ${s.path}: ${s.project.title}"
+                } else {
+                    s.status = "Open failed: invalid project JSON"
                 }
             } else {
                 s.status = "Open failed: ${s.path} not found"
             }
         }
-        .Bridge => {
-            let source = bloodframe.bridge.generate_film(project_for(s), "bframe_film")
-            let written: Option<()> = try std.sys.Fs.write("bframe_film.blood", std.bytes.of_str(source))
-            s.status = if written is .Some(_) { "Wrote bframe_film.blood (${source.len()} bytes)" } else { "Bridge write failed" }
+        .RenderPreview => {
+            return start_render(mut s, move cmds, "Preview render",
+                "-o ${s.out_name} --layout-size --fps 30 --set spp=${s.spp} --set bounces=3 --set denoise=1")
         }
-        .Evaluate => {
-            let p = project_for(s)
-            let clean: u64 = 0
-            for i in 0..p.shots.len() {
-                if bloodframe.director.evaluate_shot(p, p.shots[i].clone()).len() == 0 {
-                    clean = clean + 1
-                }
+        .RenderFinal => {
+            return start_render(mut s, move cmds, "Final render", "-o ${s.out_name}")
+        }
+        .RenderStill => {
+            return start_render(mut s, move cmds, "Still render",
+                "--still target/studio-still.png --at f180")
+        }
+        .PollRender => {
+            let alive: Option<std.sys.Output> = try std.sys.Process.run(
+                std.sys.shell_command("kill -0 $(cat target/studio-render.pid) 2>/dev/null && echo alive || echo done"))
+            let log_text = read_file("target/studio-render.log")
+            if log_text is .Some(t) { s.log = tail_lines(t, 14) }
+            let done = true
+            if alive is .Some(out) {
+                let text: Option<str> = try std.text.from_utf8_slice(out.stdout[..])
+                if text is .Some(t) && t.contains("alive") { done = false }
             }
-            s.status = "Evaluation: $clean/${p.shots.len()} shots clean"
+            if done {
+                s.rendering = false
+                s.status = "Render finished — see log (output: ${s.out_name})"
+            } else {
+                s.status = "Rendering in background…"
+                cmds.after(std.time.Duration { ns: 2000000000 }, .PollRender)
+            }
         }
     }
     move cmds
+}
+
+fn tail_lines(text: str, keep: u64) -> str {
+    let bytes = std.bytes.of_str(text)
+    let starts: Vec<u64> = [0]
+    for i in 0..bytes.len() {
+        if bytes[i] == 10 && i + 1 < bytes.len() { starts.push(i + 1) }
+    }
+    if starts.len() <= keep { return text.clone() }
+    text[starts[starts.len() - keep]..text.len()].clone()
 }
 
 pub fn main() -> u8 {
@@ -182,23 +657,26 @@ pub fn main() -> u8 {
         let args = std.os.args()
         if args.len() >= 1 {
             initial.path = args[0].clone()
-            let data: Option<Vec<u8>> = try std.sys.Fs.read(args[0])
-            if data is .Some(bytes) {
-                let text: Option<str> = try std.text.from_utf8_slice(bytes[..])
-                if text is .Some(t) {
-                    initial.project_text = t
+            let text = read_file(args[0])
+            if text is .Some(t) {
+                let parsed: Option<bloodframe.director.Project> =
+                    try std.json.decode<bloodframe.director.Project>(t)
+                if parsed is .Some(p) {
+                    initial.product = p.product.clone()
+                    initial.project = p
                     initial.status = "Opened ${args[0]}"
                 }
             }
         }
     }
     provide { ui.WindowHost, std.sys.Host } {
-        ui.run("bFrame Studio", 1280.0, 800.0, initial, draw, on)
+        ui.run("bFrame Studio", 1440.0, 900.0, initial, draw, on)
     }
 }
 
-test "studio project evaluates" {
-    let p = project()
-    assert p.shots.len() == 5
-    assert bloodframe.director.validate_project(p).len() == 0
+test "studio state directs and evaluates" {
+    let s = State {}
+    assert s.project.shots.len() == 5
+    assert bloodframe.director.validate_project(s.project).len() == 0
+    assert tail_lines("a\nb\nc\n", 2) == "b\nc\n"
 }
