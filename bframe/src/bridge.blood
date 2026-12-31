@@ -116,7 +116,12 @@ pub fn generate_film(p: bloodframe.director.Project, film_name: str) -> str {
     out.push("        spec: bloodshot.CanvasSpec.hd1080p60()\n")
     out.push("        geometry: move g\n")
     out.push("        rig: rig\n")
-    out.push("        auto_glide: true, audio: clips\n    }\n}\n\n")
+    out.push("        auto_glide: true, audio: clips\n")
+    out.push("        cuts: [")
+    for i in 1..p.shots.len() {
+        out.push("${i} * SHOT_NS, ")
+    }
+    out.push("]\n    }\n}\n\n")
     out.push("pub fn run(args: Vec<str>) -> u8 needs {\n    std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Clock,\n    ui.WindowHost, bloodshot.Host, bloodshot.TextHost\n} {\n")
     out.push("    let params = try { bloodshot.FilmParams.parse(args)? } catch { u => return cli.report(u) }\n")
     out.push("    try {\n        params.apply_cli_overrides()?\n        let settings = controls(mut params)?\n")

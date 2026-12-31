@@ -154,6 +154,7 @@ priv fn build_scene(path: Option<str>, settings: Settings) -> bloodshot.Scene<Fi
         geometry: move g
         rig: rig
         auto_glide: true, audio: clips
+        cuts: [1 * SHOT_NS, 2 * SHOT_NS, 3 * SHOT_NS, 4 * SHOT_NS, ]
     }
 }
 
