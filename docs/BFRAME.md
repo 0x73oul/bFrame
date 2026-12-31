@@ -29,9 +29,30 @@ deterministic production engine.
     evaluation, bridge button
   - `src/main.blood` — layer CLI: --bridge, --variants, --mcp
 
+## Setup and update
+
+One idempotent command covers first setup and every update:
+
+```sh
+./scripts/bframe setup     # first clone
+./scripts/bframe update    # after pulling, or after syncing the fork
+```
+
+It pulls the current branch (fast-forward only; skipped when dirty or
+diverged, with a warning), re-applies bFrame wiring an upstream merge may
+have clobbered (workspace member; warns if the bframe_nova demo
+registration vanished), refreshes the pinned toolchain and the gitignored
+`pkg/` snapshot when `scripts/BLOOD_SHA` changed, rebuilds the layer CLI
+(`target/bframe-layer`), regenerates `bframe_nova.blood`, and verifies
+with `blood check`. Options: `--upstream` (merge anomalyco/bloodshot dev
+locally instead of GitHub Sync fork), `--no-pull`, `--quick`, `--full`
+(engine gate), `--studio`, `--force`. See
+`./scripts/bframe update --help`.
+
 ## CLI
 
-- `./scripts/bframe` — product CLI (delegates to engine CLI;
+- `./scripts/bframe` — product CLI (setup/update handled by
+  `scripts/bframe-update.sh`; everything else delegates to the engine CLI;
   `./scripts/bloodshot` kept for upstream compatibility)
 - `./scripts/bframe demo bframe_nova` — directed commercial demo
 - Layer CLI: `blood build bloodframe.main.main` then
@@ -48,14 +69,17 @@ deterministic production engine.
 
 ## Upstream sync
 
-1. On GitHub: fork → Sync fork (dev) — or merge upstream/dev locally
+1. On GitHub: fork → Sync fork (dev) — then locally
+   `./scripts/bframe update`. Or skip GitHub:
+   `./scripts/bframe update --upstream` merges upstream/dev locally.
 2. Conflicts expected only in: README.md, workspace.blood,
    src/cli/bloodshot.blood (demo registry), src/examples/flagship/
-   (generated films). Everything in bframe/ is ours alone.
-3. `./scripts/install-toolchain.sh` if Blood pin changed
-4. `blood check` whole workspace; regenerate bframe_nova via
-   layer CLI --bridge; re-register demo if CLI changed
-5. Never rename bloodshot.* namespaces — sync cost stays near zero
+   (generated films). Everything in bframe/ is ours alone. The update
+   script re-adds the workspace member and warns if the demo
+   registration disappeared; conflicts themselves are never auto-resolved.
+3. Toolchain/pkg refresh, demo regeneration and checks are automatic
+   in the update script (step 1).
+4. Never rename bloodshot.* namespaces — sync cost stays near zero
 
 ## Roadmap
 

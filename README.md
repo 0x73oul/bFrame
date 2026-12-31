@@ -102,10 +102,18 @@ For development, custom builds, or Windows x64 (experimental):
 Then run:
 
 ```sh
-./scripts/bloodshot setup
-./scripts/bloodshot build celadon
+./scripts/bframe setup
+./scripts/bframe build celadon
 ./target/celadon --still target/cup.png --at f57
 ```
+
+`./scripts/bframe setup` is the one-command path: pinned toolchain and
+packages, bFrame layer CLI, regenerated demo film, verification. After
+pulling new changes — or after syncing this fork with upstream Bloodshot
+on GitHub — run `./scripts/bframe update` and it re-applies everything
+(pull, wiring, toolchain/pkg refresh if the Blood pin moved, rebuild,
+regenerate, check). `./scripts/bframe update --help` lists options,
+including `--upstream` to merge upstream locally.
 
 This builds [Celadon](src/examples/flagship/celadon.blood) — a 193-line 3D path-traced
 study of a turned ceramic cup with depth of field, live `--set` parameters, and GLB

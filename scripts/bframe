@@ -1,6 +1,18 @@
 #!/usr/bin/env bash
-# bFrame CLI: delegates to the Bloodshot engine CLI (MIT base).
-#   ./scripts/bframe setup|build <example>|render <example>|verify <example>|...
+# bFrame CLI.
+#   ./scripts/bframe setup|update [options]   one-command setup/update:
+#     pull, re-apply bFrame wiring, refresh pinned toolchain/pkg when the
+#     pin moved, rebuild layer CLI, regenerate demo film, verify.
+#     (scripts/bframe-update.sh --help for options)
+#   ./scripts/bframe <anything else>          delegates to the Bloodshot
+#     engine CLI (MIT base): build|render|verify|demo|check|...
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
-exec "$ROOT/scripts/bloodshot" "$@"
+case "${1:-}" in
+  setup|update)
+    exec "$ROOT/scripts/bframe-update.sh" "$@"
+    ;;
+  *)
+    exec "$ROOT/scripts/bloodshot" "$@"
+    ;;
+esac
