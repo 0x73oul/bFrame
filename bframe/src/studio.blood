@@ -19,6 +19,8 @@ struct State {
     log: str = ""
     dirty: bool = false
     rendering: bool = false
+    playhead_s: f64 = 0.0
+    playing: bool = false
     undo: Vec<bloodframe.director.Project> = []
 }
 
@@ -31,13 +33,14 @@ enum Msg {
     SetFormat(u64, u64), SetFps(u64), SetAccent(str), SppStep(i64)
     Evaluate, Loop, Bridge, SaveProject, OpenProject, Undo
     RenderPreview, RenderFinal, RenderStill, PollRender
+    PlayPause, Tick, PrevShot, NextShot
 }
 
 // ---------------------------------------------------------------- palette
-fn c_bg() -> ui.Color { ui.Color.srgb(13u8, 15u8, 20u8, 1.0) }
-fn c_panel() -> ui.Color { ui.Color.srgb(24u8, 28u8, 38u8, 1.0) }
-fn c_panel2() -> ui.Color { ui.Color.srgb(31u8, 36u8, 49u8, 1.0) }
-fn c_line() -> ui.Color { ui.Color.srgb(48u8, 55u8, 72u8, 1.0) }
+fn c_bg() -> ui.Color { ui.Color.srgb(11u8, 13u8, 18u8, 1.0) }
+fn c_panel() -> ui.Color { ui.Color.srgb(18u8, 21u8, 29u8, 1.0) }
+fn c_panel2() -> ui.Color { ui.Color.srgb(24u8, 28u8, 39u8, 1.0) }
+fn c_line() -> ui.Color { ui.Color.srgb(36u8, 42u8, 56u8, 1.0) }
 fn c_accent() -> ui.Color { ui.Color.srgb(232u8, 179u8, 75u8, 1.0) }
 fn c_ink() -> ui.Color { ui.Color.srgb(242u8, 244u8, 248u8, 1.0) }
 fn c_muted() -> ui.Color { ui.Color.srgb(154u8, 167u8, 189u8, 1.0) }
@@ -108,64 +111,103 @@ fn transitions() -> Vec<str> { ["cut", "dissolve", "fade", "wipe"] }
 fn accents() -> Vec<str> { ["#e8b34b", "#7dd3fc", "#f472b6", "#94a3b8", "#5ed18c"] }
 
 // ------------------------------------------------------------------- draw
+
+fn shot_at(s: State, t: f64) -> (u64, f32) {
+    let acc: f64 = 0.0
+    for i in 0..s.project.shots.len() {
+        let d = s.project.shots[i].duration_s
+        if t < acc + d { return (i, ((t - acc) / d).to_f32()) }
+        acc = acc + d
+    }
+    (s.project.shots.len() - 1, 1.0)
+}
+fn shot_start(s: State, ix: u64) -> f64 {
+    let acc: f64 = 0.0
+    for i in 0..ix { acc = acc + s.project.shots[i].duration_s }
+    acc
+}
+fn timecode(t: f64) -> str {
+    let total = (t * 100.0).to_u64()
+    let cs = total % 100
+    let sec = total / 100 % 60
+    let min = total / 6000
+    "0$min:${if sec < 10 { "0" } else { "" }}$sec.${if cs < 10 { "0" } else { "" }}$cs"
+}
+
 fn draw(s: State, mut v: ui.View<Msg>) {
-    let p = s.project
-    let root_style = v.style(ui.Style { bg: .Some(c_bg()), pad: ui.Insets.all(14.0) })
-    v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 12.0, style: root_style }) { mut v =>
+    let root_style = v.style(ui.Style { bg: .Some(c_bg()), pad: ui.Insets.all(10.0) })
+    v.col("root", ui.Box { w: .Fill, h: .Fill, gap: 10.0, style: root_style }) { mut v =>
         draw_topbar(s, mut v)
-        v.row("body", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+        v.row("body", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
             draw_sidebar(s, mut v)
             draw_center(s, mut v)
             draw_inspector(s, mut v)
         }
+        draw_timeline(s, mut v)
         draw_statusbar(s, mut v)
     }
 }
 
 fn draw_topbar(s: State, mut v: ui.View<Msg>) {
     let bar = st_panel(mut v, c_panel())
-    v.row("topbar", ui.Box { w: .Fill, align: .Center, gap: 10.0, style: bar }) { mut v =>
+    v.row("topbar", ui.Box { w: .Fill, align: .Center, gap: 8.0, style: bar }) { mut v =>
         let mark = v.style(ui.Style { bg: .Some(c_accent()), radius: 7.0, pad: ui.Insets.all(7.0) })
         v.col("mark", ui.Box { style: mark }) { mut v =>
             v.text("b", "bF", st_text(mut v, 14.0, ui.FACE_BOLD, c_bg()))
         }
         v.col("titles", ui.Box { gap: 1.0 }) { mut v =>
-            v.text("app", "bFrame Studio", st_text(mut v, 17.0, ui.FACE_SEMIBOLD, c_ink()))
+            v.text("app", "bFrame Studio", st_text(mut v, 16.0, ui.FACE_SEMIBOLD, c_ink()))
             v.text("proj", "${s.project.title}${if s.dirty { "  ● unsaved" } else { "" }}",
-                st_text(mut v, 11.5, ui.FACE_REGULAR, c_muted()))
+                st_text(mut v, 11.0, ui.FACE_REGULAR, c_muted()))
         }
         v.space()
         btn(mut v, "undo", "Undo", false, .Undo)
         btn(mut v, "open", "Open", false, .OpenProject)
         btn(mut v, "save", "Save", false, .SaveProject)
         btn(mut v, "eval", "Evaluate", false, .Evaluate)
-        btn(mut v, "loop", "Auto-fix loop", false, .Loop)
-        btn(mut v, "bridge", "Bridge code", false, .Bridge)
+        btn(mut v, "loop", "Auto-fix", false, .Loop)
+        btn(mut v, "bridge", "Code", false, .Bridge)
         btn(mut v, "still", "Still", false, .RenderStill)
         btn(mut v, "preview", if s.rendering { "Rendering…" } else { "▶ Preview" }, true, .RenderPreview)
-        btn(mut v, "final", "Render final", false, .RenderFinal)
+        btn(mut v, "final", "Export final", false, .RenderFinal)
     }
 }
 
 fn draw_sidebar(s: State, mut v: ui.View<Msg>) {
     let panel = st_panel(mut v, c_panel())
-    v.col("sidebar", ui.Box { w: .Fixed { pt: 292.0 }, h: .Fill, gap: 10.0, style: panel }) { mut v =>
+    v.col("sidebar", ui.Box { w: .Fixed { pt: 258.0 }, h: .Fill, gap: 9.0, style: panel }) { mut v =>
         section(mut v, "s_brief", "BRIEF")
-        v.text("l_product", "Product", st_text(mut v, 11.5, ui.FACE_REGULAR, c_muted()))
         field(mut v, "f_product", "Product", s.product, { move t => Msg.ProductChanged(t) })
-        v.text("l_brief", "Brief / headline", st_text(mut v, 11.5, ui.FACE_REGULAR, c_muted()))
         field(mut v, "f_brief", "Brief", s.brief, { move t => Msg.BriefChanged(t) })
-        v.row("direct_row", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-            btn(mut v, "direct", "Direct film", true, .Direct)
-            v.text("dur", "${fmt1(s.project.duration_s)}s · ${s.project.shots.len()} shots",
-                st_text(mut v, 11.5, ui.FACE_REGULAR, c_muted()))
-        }
+        btn(mut v, "direct", "Direct film", true, .Direct)
         v.row("presets", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
             for i in 0..3 {
                 let (_, product) = preset(i)
                 chip(mut v, "preset_$i", product, s.product == product, .Preset(i))
             }
         }
+        section(mut v, "s_layers", "LAYERS / SHOTS")
+        for i in 0..s.project.shots.len() {
+            let shot = s.project.shots[i]
+            let selected = i == s.shot_ix
+            let row_style = v.style(ui.Style {
+                bg: .Some(if selected { c_panel2() } else { c_panel() })
+                hover_bg: .Some(c_panel2()), radius: 8.0
+                border: .Some(if selected { c_accent() } else { c_line() }), border_w: 1.0
+                pad: ui.Insets { left: 10.0, top: 7.0, right: 10.0, bottom: 7.0, specified: true }
+            })
+            v.row_ix(i, ui.Box { w: .Fill, align: .Center, gap: 8.0, style: row_style }) { mut v =>
+                v.text("num", "${i + 1}", st_text(mut v, 11.0, ui.FACE_BOLD, c_accent()))
+                v.col("layer_text", ui.Box { gap: 0.0 }) { mut v =>
+                    v.text("kind", shot.kind, st_text(mut v, 12.5, ui.FACE_SEMIBOLD, c_ink()))
+                    v.text("head", shot.headline, st_text(mut v, 11.0, ui.FACE_REGULAR, c_muted()))
+                }
+                v.space()
+                v.text("dur", "${fmt1(shot.duration_s)}s", st_text(mut v, 11.0, ui.FACE_REGULAR, c_muted()))
+                v.on_click(.PickShot(i))
+            }
+        }
+        btn(mut v, "add_shot", "+ Add shot", false, .AddShot)
         section(mut v, "s_format", "FORMAT")
         v.row("formats", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
             chip(mut v, "fmt_land", "16:9", s.project.width == 1920, .SetFormat(1920, 1080))
@@ -178,51 +220,52 @@ fn draw_sidebar(s: State, mut v: ui.View<Msg>) {
             chip(mut v, "fps24", "24", s.project.fps == 24, .SetFps(24))
             chip(mut v, "fps30", "30", s.project.fps == 30, .SetFps(30))
             chip(mut v, "fps60", "60", s.project.fps == 60, .SetFps(60))
-            v.text("dims", "${s.project.width}×${s.project.height}",
-                st_text(mut v, 11.5, ui.FACE_REGULAR, c_muted()))
-        }
-        section(mut v, "s_accent", "ACCENT")
-        v.row("accents", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
-            let cols = accents()
-            for i in 0..cols.len() {
-                let active = s.project.accent == cols[i]
-                chip(mut v, "acc_$i", if active { "●" } else { "○" }, active, .SetAccent(cols[i].clone()))
-            }
-            v.text("acc_hex", s.project.accent, st_text(mut v, 11.5, ui.FACE_REGULAR, c_muted()))
         }
         section(mut v, "s_render", "RENDER")
-        v.text("l_out", "Output file", st_text(mut v, 11.5, ui.FACE_REGULAR, c_muted()))
         field(mut v, "f_out", "Output", s.out_name, { move t => Msg.OutChanged(t) })
         v.row("spp_row", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
             v.text("l_spp", "Preview spp", st_text(mut v, 11.5, ui.FACE_REGULAR, c_muted()))
             btn(mut v, "spp_down", "−", false, .SppStep(-4))
             v.text("spp_val", "${s.spp}", st_text(mut v, 13.0, ui.FACE_SEMIBOLD, c_ink()))
             btn(mut v, "spp_up", "+", false, .SppStep(4))
-            v.text("spp_hint", "final = 48", st_text(mut v, 11.0, ui.FACE_REGULAR, c_muted()))
         }
-        section(mut v, "s_file", "PROJECT FILE")
-        field(mut v, "f_path", "Path", s.path, { move t => Msg.PathChanged(t) })
-        v.text("hint", "Preview: 960×540@30, fast + cool.\nFinal: full format, spp 48 — batch job.",
-            st_text(mut v, 11.0, ui.FACE_REGULAR, c_muted()))
+        field(mut v, "f_path", "Project path", s.path, { move t => Msg.PathChanged(t) })
     }
 }
 
 fn draw_center(s: State, mut v: ui.View<Msg>) {
-    v.col("center", ui.Box { w: .Fill, h: .Fill, gap: 12.0 }) { mut v =>
+    let (cur_ix, local) = shot_at(s, s.playhead_s)
+    let shot = s.project.shots[cur_ix]
+    let profile = bloodframe.bridge.hero_profile(s.product).name
+    v.col("center", ui.Box { w: .Fill, h: .Fill, gap: 10.0 }) { mut v =>
         let panel = st_panel(mut v, c_panel())
-        v.col("board", ui.Box { w: .Fill, gap: 10.0, style: panel }) { mut v =>
-            v.row("board_head", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
-                v.text("board_title", "Storyboard", st_text(mut v, 14.0, ui.FACE_SEMIBOLD, c_ink()))
+        v.col("stage", ui.Box { w: .Fill, gap: 8.0, align: .Center, style: panel }) { mut v =>
+            v.row("stage_head", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+                v.text("stage_title", "Preview", st_text(mut v, 13.0, ui.FACE_SEMIBOLD, c_ink()))
+                v.text("stage_meta", "${shot.kind} · ${shot.camera} · $profile hero",
+                    st_text(mut v, 11.0, ui.FACE_REGULAR, c_muted()))
                 v.space()
-                btn(mut v, "add_shot", "+ Add shot", false, .AddShot)
+                v.text("tc", timecode(s.playhead_s), st_text(mut v, 12.0, ui.FACE_SEMIBOLD, c_accent()))
             }
-            v.row("cards", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
-                for i in 0..s.project.shots.len() {
-                    draw_card(s, mut v, i)
+            v.stack("viewport", ui.Box { w: .Fixed { pt: 760.0 }, h: .Fixed { pt: 428.0 } }) { mut v =>
+                let kind = shot.kind.clone()
+                let prof = profile.clone()
+                v.canvas("preview_canvas", ui.Size { w: 760.0, h: 428.0 },
+                    { mut c, _t => bloodframe.studio_preview.paint(mut c, 760.0, 428.0, kind, prof, local) })
+                v.col("headline_box", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .Center,
+                    pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 34.0, specified: true } }) { mut v =>
+                    v.text("headline", shot.headline, st_text(mut v, 27.0, ui.FACE_SEMIBOLD, c_ink()))
+                    v.text("sub", s.product, st_text(mut v, 12.0, ui.FACE_REGULAR, c_muted()))
                 }
             }
+            v.row("transport", ui.Box { w: .Fill, align: .Center, gap: 8.0, justify: .Center }) { mut v =>
+                btn(mut v, "prev", "⏮", false, .PrevShot)
+                btn(mut v, "play", if s.playing { "⏸ Pause" } else { "▶ Play" }, true, .PlayPause)
+                btn(mut v, "next", "⏭", false, .NextShot)
+                v.text("pos", "${cur_ix + 1}/${s.project.shots.len()} · ${fmt1(s.playhead_s)}s / ${fmt1(s.project.duration_s)}s",
+                    st_text(mut v, 11.5, ui.FACE_REGULAR, c_muted()))
+            }
         }
-        draw_timeline(s, mut v)
         let log_panel = st_panel(mut v, c_panel())
         v.col("logbox", ui.Box { w: .Fill, h: .Fill, gap: 6.0, style: log_panel }) { mut v =>
             section(mut v, "s_log", "REVIEW / RENDER LOG")
@@ -234,54 +277,60 @@ fn draw_center(s: State, mut v: ui.View<Msg>) {
     }
 }
 
-fn draw_card(s: State, mut v: ui.View<Msg>, i: u64) {
-    let shot = s.project.shots[i]
-    let selected = i == s.shot_ix
-    let card = v.style(ui.Style {
-        bg: .Some(if selected { c_panel2() } else { c_bg() })
-        hover_bg: .Some(c_panel2())
-        radius: 10.0, border: .Some(if selected { c_accent() } else { c_line() })
-        border_w: if selected { 2.0 } else { 1.0 }, pad: ui.Insets.all(10.0)
-    })
-    v.col_ix(i, ui.Box { w: .Fill, h: .Fixed { pt: 132.0 }, gap: 5.0, style: card }) { mut v =>
-        v.row("card_top", ui.Box { w: .Fill, align: .Center }) { mut v =>
-            v.text("num", "${i + 1}", st_text(mut v, 11.0, ui.FACE_BOLD, c_accent()))
-            v.space()
-            v.text("lock", if shot.locked { "🔒" } else { "" }, st_text(mut v, 11.0, ui.FACE_REGULAR, c_muted()))
-        }
-        v.text("kind", shot.kind, st_text(mut v, 13.5, ui.FACE_SEMIBOLD, c_ink()))
-        v.text("headline", shot.headline, st_text(mut v, 12.0, ui.FACE_REGULAR, c_muted()))
-        v.space()
-        v.text("meta", "${fmt1(shot.duration_s)}s · ${shot.camera}", st_text(mut v, 11.0, ui.FACE_REGULAR, c_muted()))
-        v.text("trans", "in: ${shot.transition_in}", st_text(mut v, 11.0, ui.FACE_REGULAR, c_muted()))
-        v.on_click(.PickShot(i))
-    }
-}
-
 fn draw_timeline(s: State, mut v: ui.View<Msg>) {
     let panel = st_panel(mut v, c_panel())
-    v.col("timeline", ui.Box { w: .Fill, gap: 8.0, style: panel }) { mut v =>
-        v.row("tl_head", ui.Box { w: .Fill, align: .Center }) { mut v =>
-            v.text("tl_title", "Timeline", st_text(mut v, 14.0, ui.FACE_SEMIBOLD, c_ink()))
+    let total_w: f32 = 1380.0
+    v.col("timeline", ui.Box { w: .Fill, gap: 6.0, style: panel }) { mut v =>
+        v.row("tl_head", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+            v.text("tl_title", "Timeline", st_text(mut v, 13.0, ui.FACE_SEMIBOLD, c_ink()))
+            v.text("tl_meta", "video · sound cues · ${fmt1(s.project.duration_s)}s",
+                st_text(mut v, 11.0, ui.FACE_REGULAR, c_muted()))
             v.space()
-            v.text("tl_total", "${fmt1(s.project.duration_s)}s total",
-                st_text(mut v, 11.5, ui.FACE_REGULAR, c_muted()))
+            v.text("tl_tc", timecode(s.playhead_s), st_text(mut v, 11.5, ui.FACE_SEMIBOLD, c_accent()))
         }
-        v.row("tl_track", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
-            for i in 0..s.project.shots.len() {
-                let shot = s.project.shots[i]
-                let selected = i == s.shot_ix
-                let w = (shot.duration_s / s.project.duration_s * 100.0).to_f32()
-                let seg = v.style(ui.Style {
-                    bg: .Some(if selected { c_accent() } else { c_panel2() })
-                    hover_bg: .Some(if selected { c_accent() } else { c_line() })
-                    radius: 6.0, pad: ui.Insets { left: 8.0, top: 6.0, right: 8.0, bottom: 6.0, specified: true }
-                })
-                v.col_ix(i, ui.Box { w: .Fixed { pt: w * 6.4 }, style: seg }) { mut v =>
-                    v.text("seg_label", "${i + 1} ${shot.kind}",
-                        st_text(mut v, 11.0, ui.FACE_SEMIBOLD, if selected { c_bg() } else { c_muted() }))
-                    v.on_click(.PickShot(i))
+        v.stack("tl_stack", ui.Box { w: .Fill }) { mut v =>
+            v.col("tracks", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                v.row("video_track", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                    for i in 0..s.project.shots.len() {
+                        let shot = s.project.shots[i]
+                        let selected = i == s.shot_ix
+                        let w = (shot.duration_s / s.project.duration_s).to_f32() * total_w
+                        let seg = v.style(ui.Style {
+                            bg: .Some(if selected { c_accent() } else { c_panel2() })
+                            hover_bg: .Some(if selected { c_accent() } else { c_line() })
+                            radius: 7.0, border: .Some(if selected { c_accent() } else { c_line() }), border_w: 1.0
+                            pad: ui.Insets { left: 9.0, top: 7.0, right: 9.0, bottom: 7.0, specified: true }
+                        })
+                        v.col_ix(i, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 46.0 }, gap: 2.0, style: seg }) { mut v =>
+                            v.text("seg_kind", "${i + 1} ${shot.kind} ◆",
+                                st_text(mut v, 11.5, ui.FACE_SEMIBOLD, if selected { c_bg() } else { c_ink() }))
+                            v.text("seg_head", shot.headline,
+                                st_text(mut v, 10.5, ui.FACE_REGULAR, if selected { c_bg() } else { c_muted() }))
+                            v.on_click(.PickShot(i))
+                        }
+                    }
                 }
+                v.row("audio_track", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                    for i in 0..s.project.shots.len() {
+                        let shot = s.project.shots[i]
+                        let w = (shot.duration_s / s.project.duration_s).to_f32() * total_w
+                        let seg = v.style(ui.Style {
+                            bg: .Some(ui.Color.srgb(20u8, 34u8, 30u8, 1.0)), radius: 6.0
+                            pad: ui.Insets { left: 9.0, top: 4.0, right: 9.0, bottom: 4.0, specified: true }
+                        })
+                        v.col_ix(i, ui.Box { w: .Fixed { pt: w }, style: seg }) { mut v =>
+                            v.text("cue", "♪ ${shot.transition_in}",
+                                st_text(mut v, 10.5, ui.FACE_REGULAR, c_good()))
+                            v.on_click(.PickShot(i))
+                        }
+                    }
+                }
+            }
+            let px = (s.playhead_s / s.project.duration_s).to_f32() * total_w
+            v.row("playhead_row", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+                v.col("playhead_gap", ui.Box { w: .Fixed { pt: px } }) { mut v => }
+                let line = v.style(ui.Style { bg: .Some(c_accent()) })
+                v.col("playhead", ui.Box { w: .Fixed { pt: 2.0 }, h: .Fill, style: line }) { mut v => }
             }
         }
     }
@@ -289,15 +338,14 @@ fn draw_timeline(s: State, mut v: ui.View<Msg>) {
 
 fn draw_inspector(s: State, mut v: ui.View<Msg>) {
     let panel = st_panel(mut v, c_panel())
-    v.col("inspector", ui.Box { w: .Fixed { pt: 308.0 }, h: .Fill, gap: 10.0, style: panel }) { mut v =>
-        section(mut v, "s_insp", "SHOT INSPECTOR")
+    v.col("inspector", ui.Box { w: .Fixed { pt: 296.0 }, h: .Fill, gap: 9.0, style: panel }) { mut v =>
+        section(mut v, "s_insp", "DESIGN")
         if s.shot_ix >= s.project.shots.len() {
             v.text("none", "Select a shot", st_text(mut v, 12.5, ui.FACE_REGULAR, c_muted()))
             return
         }
         let shot = s.project.shots[s.shot_ix]
         v.text("shot_id", "${s.shot_ix + 1} · ${shot.id}", st_text(mut v, 14.0, ui.FACE_SEMIBOLD, c_ink()))
-        v.text("l_headline", "Headline", st_text(mut v, 11.5, ui.FACE_REGULAR, c_muted()))
         field(mut v, "f_headline", "Headline", shot.headline, { move t => Msg.HeadlineChanged(t) })
         section(mut v, "s_kind", "KIND")
         v.row("kinds", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
@@ -322,6 +370,15 @@ fn draw_inspector(s: State, mut v: ui.View<Msg>) {
             let ts = transitions()
             for i in 0..ts.len() { chip(mut v, "tr_$i", ts[i], shot.transition_in == ts[i], .SetTransition(ts[i].clone())) }
         }
+        section(mut v, "s_accent", "ACCENT")
+        v.row("accents", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
+            let cols = accents()
+            for i in 0..cols.len() {
+                let active = s.project.accent == cols[i]
+                chip(mut v, "acc_$i", if active { "●" } else { "○" }, active, .SetAccent(cols[i].clone()))
+            }
+            v.text("acc_hex", s.project.accent, st_text(mut v, 11.5, ui.FACE_REGULAR, c_muted()))
+        }
         section(mut v, "s_dur", "DURATION")
         v.row("dur_row", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
             btn(mut v, "dur_down", "−0.5s", false, .ShotDur(-0.5))
@@ -331,8 +388,8 @@ fn draw_inspector(s: State, mut v: ui.View<Msg>) {
         }
         section(mut v, "s_edit", "EDIT")
         v.row("edit_row", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-            btn(mut v, "move_l", "← Move", false, .MoveShot(-1))
-            btn(mut v, "move_r", "Move →", false, .MoveShot(1))
+            btn(mut v, "move_l", "←", false, .MoveShot(-1))
+            btn(mut v, "move_r", "→", false, .MoveShot(1))
             btn(mut v, "dup", "Duplicate", false, .DuplicateShot)
             btn(mut v, "del", "Delete", false, .DeleteShot)
         }
@@ -456,7 +513,28 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg>
             s.shot_ix = 1
             s.status = "Directed ${s.project.shots.len()} shots from brief"
         }
-        .PickShot(i) => s.shot_ix = i
+        .PickShot(i) => { s.shot_ix = i; s.playhead_s = shot_start(s, i) }
+        .PlayPause => {
+            s.playing = !s.playing
+            if s.playing { cmds.after(std.time.Duration { ns: 100000000 }, .Tick) }
+        }
+        .Tick => {
+            if s.playing {
+                s.playhead_s = s.playhead_s + 0.1
+                if s.playhead_s >= s.project.duration_s { s.playhead_s = 0.0 }
+                let (ix, _) = shot_at(s, s.playhead_s)
+                s.shot_ix = ix
+                cmds.after(std.time.Duration { ns: 100000000 }, .Tick)
+            }
+        }
+        .PrevShot => {
+            if s.shot_ix > 0 { s.shot_ix = s.shot_ix - 1 }
+            s.playhead_s = shot_start(s, s.shot_ix)
+        }
+        .NextShot => {
+            if s.shot_ix + 1 < s.project.shots.len() { s.shot_ix = s.shot_ix + 1 }
+            s.playhead_s = shot_start(s, s.shot_ix)
+        }
         .SetKind(k) => { snapshot(mut s); s.project.shots[s.shot_ix].kind = k }
         .SetCamera(c) => { snapshot(mut s); s.project.shots[s.shot_ix].camera = c }
         .SetTransition(t) => { snapshot(mut s); s.project.shots[s.shot_ix].transition_in = t }
@@ -673,7 +751,7 @@ pub fn main() -> u8 {
         }
     }
     provide { ui.WindowHost, std.sys.Host } {
-        ui.run("bFrame Studio", 1440.0, 900.0, initial, draw, on)
+        ui.run("bFrame Studio", 1460.0, 980.0, initial, draw, on)
     }
 }
 

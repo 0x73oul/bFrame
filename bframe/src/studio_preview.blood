@@ -1,0 +1,117 @@
+namespace bloodframe.studio_preview
+
+// Preview viewport painter: a designed, animated approximation of the
+// selected shot (backdrop gradient, key glow, product silhouette by
+// hero profile, floor reflection) driven by playhead progress, so the
+// studio feels alive before a path-traced render exists.
+
+fn pt(x: f32, y: f32) -> ui.canvas.Pt { ui.canvas.Pt { x, y } }
+fn col(r: u8, g: u8, b: u8, a: f32) -> ui.Color { ui.Color.srgb(r, g, b, a) }
+
+fn rect(mut c: ui.canvas.Ctx, x: f32, y: f32, w: f32, h: f32, ink: ui.Color) {
+    c.tri_solid(pt(x, y), pt(x + w, y), pt(x, y + h), ink, 0u32)
+    c.tri_solid(pt(x + w, y), pt(x + w, y + h), pt(x, y + h), ink, 0u32)
+}
+fn gradient(mut c: ui.canvas.Ctx, w: f32, h: f32, top: ui.Color, bottom: ui.Color) {
+    c.tri(pt(0.0, 0.0), pt(w, 0.0), pt(0.0, h), top, top, bottom, 0u32)
+    c.tri(pt(w, 0.0), pt(w, h), pt(0.0, h), top, bottom, bottom, 0u32)
+}
+fn circle(mut c: ui.canvas.Ctx, cx: f32, cy: f32, r: f32, ink: ui.Color) {
+    let steps: u64 = 40
+    for i in 0..steps {
+        let a0 = i.to_f32() / steps.to_f32() * 6.28318
+        let a1 = (i + 1).to_f32() / steps.to_f32() * 6.28318
+        c.tri_solid(pt(cx, cy),
+            pt(cx + std.f32.cos(a0) * r, cy + std.f32.sin(a0) * r),
+            pt(cx + std.f32.cos(a1) * r, cy + std.f32.sin(a1) * r), ink, 0u32)
+    }
+}
+fn ring(mut c: ui.canvas.Ctx, cx: f32, cy: f32, r: f32, width: f32, ink: ui.Color) {
+    c.arc(pt(cx, cy), r, 0.0, 6.28318, ui.canvas.StrokeStyle { width, ink })
+}
+fn glow(mut c: ui.canvas.Ctx, cx: f32, cy: f32, r: f32, ink: ui.Color) {
+    for i in 0..6 {
+        let f = i.to_f32()
+        ring(mut c, cx, cy, r * (0.35 + f * 0.16), r * 0.30,
+            col(232u8, 179u8, 75u8, 0.055 - f * 0.007))
+    }
+    let _ = ink
+}
+
+pub fn paint(mut c: ui.canvas.Ctx, w: f32, h: f32, kind: str, profile: str, local: f32) {
+    gradient(mut c, w, h, col(16u8, 19u8, 28u8, 1.0), col(5u8, 6u8, 9u8, 1.0))
+    // Backdrop sweep + key glow.
+    rect(mut c, 0.0, h * 0.72, w, h * 0.28, col(10u8, 12u8, 18u8, 1.0))
+    let e = 1.0 - (1.0 - local) * (1.0 - local) * (1.0 - local)
+    let zoom = match kind {
+        "hook" => 0.82 + e * 0.30
+        "detail" => 1.55 + e * 0.25
+        "reveal" => 0.95 + e * 0.12
+        "endcard" => 1.02 - e * 0.04
+        _ => 0.96 + e * 0.08
+    }
+    let orbit = match kind {
+        "reveal" => -46.0 + e * 92.0
+        "lifestyle" => 34.0 - e * 68.0
+        "detail" => 18.0 + e * 14.0
+        _ => -14.0 + e * 28.0
+    }
+    let cx = w * 0.5 + orbit
+    let cy = h * 0.46
+    let s = h * 0.30 * zoom
+    glow(mut c, cx, cy, s * 1.5, col(232u8, 179u8, 75u8, 1.0))
+    // Floor shadow / reflection.
+    circle(mut c, cx, h * 0.76, s * 0.85, col(0u8, 0u8, 0u8, 0.45))
+    rect(mut c, cx - s * 0.85, h * 0.745, s * 1.7, 2.0, col(232u8, 179u8, 75u8, 0.20))
+    let gold = col(196u8, 138u8, 52u8, 1.0)
+    let gold_hi = col(240u8, 196u8, 110u8, 1.0)
+    let silver = col(205u8, 212u8, 224u8, 1.0)
+    let matte = col(26u8, 29u8, 38u8, 1.0)
+    if profile == "watch" {
+        circle(mut c, cx, cy, s, gold)
+        circle(mut c, cx - s * 0.18, cy - s * 0.18, s * 0.82, gold_hi)
+        circle(mut c, cx, cy, s * 0.72, col(12u8, 14u8, 20u8, 1.0))
+        ring(mut c, cx, cy, s * 0.72, 3.0, silver)
+        for i in 0..12 {
+            let a = i.to_f32() / 12.0 * 6.28318
+            circle(mut c, cx + std.f32.cos(a) * s * 0.60, cy + std.f32.sin(a) * s * 0.60, 2.4, silver)
+        }
+        let ha = -1.2 + local * 0.9
+        c.line(pt(cx, cy), pt(cx + std.f32.cos(ha) * s * 0.48, cy + std.f32.sin(ha) * s * 0.48),
+            ui.canvas.StrokeStyle { width: 4.0, ink: gold_hi })
+        let ma = 0.6 + local * 2.4
+        c.line(pt(cx, cy), pt(cx + std.f32.cos(ma) * s * 0.62, cy + std.f32.sin(ma) * s * 0.62),
+            ui.canvas.StrokeStyle { width: 2.5, ink: silver })
+        rect(mut c, cx + s * 1.0, cy - s * 0.12, s * 0.16, s * 0.24, gold)
+    } else if profile == "headphones" {
+        c.arc(pt(cx, cy + s * 0.25), s * 1.05, 3.14159, 6.28318,
+            ui.canvas.StrokeStyle { width: s * 0.20, ink: matte })
+        c.arc(pt(cx, cy + s * 0.25), s * 1.05, 3.14159, 6.28318,
+            ui.canvas.StrokeStyle { width: 3.0, ink: col(232u8, 179u8, 75u8, 0.65) })
+        rect(mut c, cx - s * 1.28, cy - s * 0.05, s * 0.44, s * 0.95, matte)
+        rect(mut c, cx + s * 0.84, cy - s * 0.05, s * 0.44, s * 0.95, matte)
+        ring(mut c, cx - s * 1.06, cy + s * 0.42, s * 0.24, 3.0, gold_hi)
+        ring(mut c, cx + s * 1.06, cy + s * 0.42, s * 0.24, 3.0, gold_hi)
+    } else if profile == "bottle" {
+        rect(mut c, cx - s * 0.42, cy - s * 0.55, s * 0.84, s * 1.35, col(22u8, 92u8, 100u8, 1.0))
+        rect(mut c, cx - s * 0.42, cy - s * 0.55, s * 0.20, s * 1.35, col(90u8, 190u8, 200u8, 0.55))
+        rect(mut c, cx - s * 0.18, cy - s * 1.02, s * 0.36, s * 0.47, gold)
+        rect(mut c, cx - s * 0.42, cy + s * 0.05, s * 0.84, s * 0.46, col(238u8, 230u8, 208u8, 1.0))
+        rect(mut c, cx - s * 0.26, cy + s * 0.22, s * 0.52, 3.0, col(90u8, 80u8, 60u8, 1.0))
+    } else if profile == "phone" {
+        rect(mut c, cx - s * 0.48, cy - s * 1.0, s * 0.96, s * 2.0, matte)
+        rect(mut c, cx - s * 0.42, cy - s * 0.94, s * 0.84, s * 1.88, col(18u8, 24u8, 40u8, 1.0))
+        ring(mut c, cx, cy + s * 0.1, s * 0.26, 3.0, gold_hi)
+        circle(mut c, cx - s * 0.26, cy - s * 0.72, s * 0.09, silver)
+    } else {
+        circle(mut c, cx, cy, s, gold)
+        circle(mut c, cx - s * 0.2, cy - s * 0.22, s * 0.78, gold_hi)
+        ring(mut c, cx, cy - s * 0.1, s * 0.62, 4.0, silver)
+    }
+    // Safe-frame guides.
+    let guide = col(255u8, 255u8, 255u8, 0.07)
+    rect(mut c, w * 0.05, h * 0.06, w * 0.90, 1.0, guide)
+    rect(mut c, w * 0.05, h * 0.94, w * 0.90, 1.0, guide)
+    rect(mut c, w * 0.05, h * 0.06, 1.0, h * 0.88, guide)
+    rect(mut c, w * 0.95, h * 0.06, 1.0, h * 0.88, guide)
+}
