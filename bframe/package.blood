@@ -1,0 +1,8 @@
+/// `bframe`: AI director layer over the Bloodshot engine (MIT).
+/// Scene-JSON kernel, directors, compiler, MCP. See NOTICE.md.
+Package {
+    name: "bframe"
+    caps: [.Fs, .Process, .Stdio]
+    test_caps: [.Fs, .Process, .Stdio]
+    deps: []
+}

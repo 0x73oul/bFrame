@@ -1,0 +1,126 @@
+namespace bloodframe.mcp
+
+// Native MCP server (stdio JSON-RPC). Tools expose the director /
+// compiler / verifier so agents drive bFrame without the browser.
+// Batch stdin read: piped clients send requests then close.
+
+fn find_sub(text: str, needle: str) -> i64 {
+    let hay = std.bytes.of_str(text)
+    let nee = std.bytes.of_str(needle)
+    if nee.len() == 0 || hay.len() < nee.len() { return -1 }
+    for i in 0..hay.len() - nee.len() + 1 {
+        let ok = true
+        for j in 0..nee.len() {
+            if hay[i + j] != nee[j] { ok = false; break }
+        }
+        if ok { return i.to_i64() }
+    }
+    -1
+}
+
+fn extract_string(text: str, key: str) -> str {
+    let marker = "\"$key\":\""
+    let at = find_sub(text, marker)
+    if at < 0 { return "" }
+    let start = at.to_u64() + marker.len()
+    let b = std.bytes.of_str(text)
+    let end = start
+    while end < b.len() && b[end] != 34 { end = end + 1 }
+    text[start..end].clone()
+}
+
+fn extract_id(text: str) -> str {
+    let at = find_sub(text, "\"id\":")
+    if at < 0 { return "null" }
+    let b = std.bytes.of_str(text)
+    let i = at.to_u64() + 5
+    while i < b.len() && b[i] == 32 { i = i + 1 }
+    if i < b.len() && b[i] == 34 {
+        let start = i
+        i = i + 1
+        while i < b.len() && b[i] != 34 { i = i + 1 }
+        return text[start..i + 1].clone()
+    }
+    let start = i
+    while i < b.len() && b[i] >= 48 && b[i] <= 57 { i = i + 1 }
+    if i == start { "null" } else { text[start..i].clone() }
+}
+
+fn json_escape(s: str) -> str {
+    let out = ""
+    let b = std.bytes.of_str(s)
+    for i in 0..b.len() {
+        if b[i] == 34 { out.push("\\\"") }
+        else if b[i] == 92 { out.push("\\\\") }
+        else if b[i] == 10 { out.push("\\n") }
+        else { out.push(s[i..i + 1]) }
+    }
+    out
+}
+
+pub fn tools_list() -> str {
+    let out = "{\"tools\":["
+    out.push("{\"name\":\"bframe_direct\",\"description\":\"Direct a commercial project from a brief\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"brief\":{\"type\":\"string\"},\"product\":{\"type\":\"string\"}},\"required\":[\"brief\",\"product\"]}},")
+    out.push("{\"name\":\"bframe_compile\",\"description\":\"Compile a directed project to scene JSON per shot\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"brief\":{\"type\":\"string\"},\"product\":{\"type\":\"string\"}},\"required\":[\"brief\",\"product\"]}},")
+    out.push("{\"name\":\"bframe_evaluate\",\"description\":\"Objective evaluation findings for a directed project\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"brief\":{\"type\":\"string\"},\"product\":{\"type\":\"string\"}},\"required\":[\"brief\",\"product\"]}}")
+    out.push("]}")
+    out
+}
+
+pub fn handle_line(line: str) -> str {
+    let id = extract_id(line)
+    let method = extract_string(line, "method")
+    if method == "initialize" {
+        return "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"protocolVersion\":\"2024-11-05\",\"capabilities\":{\"tools\":{}},\"serverInfo\":{\"name\":\"bframe\",\"version\":\"0.1.0\"}}}"
+    }
+    if method == "tools/list" {
+        return "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":${tools_list()}}"
+    }
+    if method == "tools/call" {
+        let tool = extract_string(line, "name")
+        let brief = extract_string(line, "brief")
+        let product = extract_string(line, "product")
+        let project = bloodframe.director.direct(brief, product, 15.0)
+        let text = if tool == "bframe_direct" {
+            std.json.encode(project)
+        } else if tool == "bframe_compile" {
+            let scenes = bloodframe.director.compile_project(project)
+            let joined = ""
+            for i in 0..scenes.len() {
+                if i > 0 { joined.push("\n") }
+                joined.push(scenes[i])
+            }
+            joined
+        } else if tool == "bframe_evaluate" {
+            let out = ""
+            for i in 0..project.shots.len() {
+                let findings = bloodframe.director.evaluate_shot(project, project.shots[i].clone())
+                if findings.len() == 0 {
+                    out.push("${project.shots[i].id}: clean\n")
+                } else {
+                    for j in 0..findings.len() {
+                        out.push("${project.shots[i].id}: ${findings[j]}\n")
+                    }
+                }
+            }
+            out
+        } else {
+            "unknown tool: $tool"
+        }
+        let escaped = json_escape(text)
+        return "{\"jsonrpc\":\"2.0\",\"id\":$id,\"result\":{\"content\":[{\"type\":\"text\",\"text\":\"$escaped\"}]}}"
+    }
+    if method == "notifications/initialized" || method == "" {
+        return ""
+    }
+    "{\"jsonrpc\":\"2.0\",\"id\":$id,\"error\":{\"code\":-32601,\"message\":\"method not found: $method\"}}"
+}
+
+test "mcp initialize list call" {
+    let init = handle_line("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"initialize\",\"params\":{}}")
+    assert find_sub(init, "bframe") >= 0
+    let list = handle_line("{\"jsonrpc\":\"2.0\",\"id\":2,\"method\":\"tools/list\"}")
+    assert find_sub(list, "bframe_direct") >= 0
+    let call = handle_line("{\"jsonrpc\":\"2.0\",\"id\":3,\"method\":\"tools/call\",\"params\":{\"name\":\"bframe_evaluate\",\"arguments\":{\"brief\":\"Time perfected\",\"product\":\"Nova Watch\"}}}")
+    assert find_sub(call, "clean") >= 0
+}

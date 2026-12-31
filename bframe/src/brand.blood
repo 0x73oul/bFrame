@@ -1,0 +1,14 @@
+namespace bloodframe.brand
+
+// Brand kit tokens: any color field may be "$primary", "$accent",
+// "$background", "$text" or "$muted" and resolves against scene.brand.
+// One kit restyles every template in a project.
+
+pub fn resolve(color: str, brand: bloodframe.scene.Brand) -> str {
+    if color == "$$primary" { brand.primary.clone() }
+    else if color == "$$accent" { brand.accent.clone() }
+    else if color == "$$background" { brand.background.clone() }
+    else if color == "$$text" { brand.text.clone() }
+    else if color == "$$muted" { brand.muted.clone() }
+    else { color.clone() }
+}

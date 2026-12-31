@@ -1,0 +1,112 @@
+namespace bloodframe.edit
+
+// Cut by words: kept segments, source-time mapping, captions.
+
+// ---- footage / captions: cut by words ----
+// Kept words merge into edit segments (gaps up to 250 ms are kept, so
+// natural pauses survive; deleted words and long silences are cut).
+pub fn kept_segments(scene: bloodframe.scene.Scene) -> Vec<bloodframe.scene.EditSegment> {
+    let segments: Vec<bloodframe.scene.EditSegment> = []
+    let output_from: u64 = 0
+    for i in 0..scene.words.len() {
+        let w = scene.words[i]
+        if !w.keep { continue }
+        let n = segments.len()
+        if n > 0 && w.start_ms <= segments[n - 1].to_ms + 250 {
+            let prev = segments[n - 1]
+            let merged = bloodframe.scene.EditSegment {
+                from_ms: prev.from_ms,
+                to_ms: if w.end_ms > prev.to_ms { w.end_ms } else { prev.to_ms },
+                output_from_ms: prev.output_from_ms,
+            }
+            segments[n - 1] = merged
+        } else {
+            if n > 0 {
+                output_from += segments[n - 1].to_ms - segments[n - 1].from_ms
+            }
+            segments.push(bloodframe.scene.EditSegment {
+                from_ms: w.start_ms, to_ms: w.end_ms, output_from_ms: output_from,
+            })
+        }
+    }
+    move segments
+}
+
+priv fn kept_ms(scene: bloodframe.scene.Scene) -> u64 {
+    let segments = kept_segments(scene)
+    let total: u64 = 0
+    for i in 0..segments.len() {
+        total += segments[i].to_ms - segments[i].from_ms
+    }
+    total
+}
+
+// Map an output frame to source-footage time through the edit segments:
+// deleted words' time simply does not exist in the output.
+pub fn source_ms_at(scene: bloodframe.scene.Scene, frame: u64, fps: u64) -> u64 {
+    let output_ms = frame * 1000 / fps
+    if scene.words.len() == 0 { return output_ms }
+    let segments = kept_segments(scene)
+    for i in 0..segments.len() {
+        let seg = segments[i]
+        let len = seg.to_ms - seg.from_ms
+        if output_ms < seg.output_from_ms + len {
+            return seg.from_ms + (output_ms - seg.output_from_ms)
+        }
+    }
+    if segments.len() > 0 {
+        return segments[segments.len() - 1].to_ms
+    }
+    output_ms
+}
+
+// Caption phrase around the active kept word (up to 5 words), plus the
+// active word itself for highlighting.
+pub fn caption_at(scene: bloodframe.scene.Scene, source_ms: u64) -> (str, str) {
+    let active: i64 = -1
+    for i in 0..scene.words.len() {
+        let w = scene.words[i]
+        if w.keep && source_ms >= w.start_ms && source_ms < w.end_ms {
+            active = i.to_i64()
+        }
+    }
+    if active < 0 { return ("", "") }
+    let phrase = ""
+    let shown: u64 = 0
+    let start = if active >= 2 { active - 2 } else { 0 }
+    let i = start
+    while i < scene.words.len().to_i64() && shown < 5 {
+        let w = scene.words[i.to_u64()]
+        if w.keep {
+            if shown > 0 { phrase.push(" ") }
+            phrase.push(w.word)
+            shown += 1
+        }
+        i += 1
+    }
+    (move phrase, scene.words[active.to_u64()].word.clone())
+}
+
+/// The edit decision list for cutting footage by words.
+pub fn build(scene: bloodframe.scene.Scene) -> bloodframe.scene.EditList {
+    let segments = kept_segments(scene)
+    let kept: u64 = 0
+    for i in 0..segments.len() {
+        kept += segments[i].to_ms - segments[i].from_ms
+    }
+    let span: u64 = 0
+    let words_kept: u64 = 0
+    for i in 0..scene.words.len() {
+        if scene.words[i].end_ms > span { span = scene.words[i].end_ms }
+        if scene.words[i].keep { words_kept += 1 }
+    }
+    let fps = if scene.fps > 0 { scene.fps } else { 30 }
+    bloodframe.scene.EditList {
+        segments: move segments,
+        kept_ms: kept,
+        removed_ms: if span > kept { span - kept } else { 0 },
+        output_frames: (kept * fps + 999) / 1000,
+        words_kept: words_kept,
+        words_total: scene.words.len(),
+    }
+}

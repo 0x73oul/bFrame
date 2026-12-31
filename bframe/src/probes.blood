@@ -1,0 +1,127 @@
+namespace bloodframe.probes
+
+// Bounce-light probes: a coarse grid over the set, each probe's color
+// is the summed falloff from scene lights and emissive objects --
+// the kernel's approximation of light that has bounced once. The host
+// promotes the strongest probes to fill lights. Deterministic, and
+// switchable per frame because lights carry delay/flicker.
+
+@derive(std.Json, Copy)
+pub struct DrawProbe {
+    pub x: f64
+    pub y: f64
+    pub z: f64
+    pub r: f64
+    pub g: f64
+    pub b: f64
+}
+
+priv fn digit(c: u8) -> f64 {
+    if c >= 48 && c <= 57 { (c - 48).to_f64() }
+    else if c >= 97 && c <= 102 { (c - 87).to_f64() }
+    else if c >= 65 && c <= 70 { (c - 55).to_f64() }
+    else { 0.0 }
+}
+
+priv fn hex_rgb(color: str) -> (f64, f64, f64) {
+    if color.len() != 7 { return (1.0, 1.0, 1.0) }
+    ((digit(color.byte(1)) * 16.0 + digit(color.byte(2))) / 255.0,
+     (digit(color.byte(3)) * 16.0 + digit(color.byte(4))) / 255.0,
+     (digit(color.byte(5)) * 16.0 + digit(color.byte(6))) / 255.0)
+}
+
+// Segment vs AABB (slab test). Object extents approximate the host
+// geometry: box 1.4 wide, others ~scale. Static scene positions;
+// keyframed occluders use their authored position (documented).
+priv fn occluded(scene: bloodframe.scene.Scene,
+                  x0: f64, y0: f64, z0: f64,
+                  x1: f64, y1: f64, z1: f64, skip: i64) -> bool {
+    for oi in 0..scene.objects.len() {
+        if oi.to_i64() == skip { continue }
+        let o = scene.objects[oi]
+        if o.kind == "text" || o.kind == "footage" || o.kind == "image" { continue }
+        let hx = o.scale * o.sx * 0.7
+        let hy = o.scale * o.sy * 0.7
+        let hz = o.scale * o.sz * 0.7
+        let tmin = 0.05
+        let tmax = 0.95
+        let dx = x1 - x0
+        let dy = y1 - y0
+        let dz = z1 - z0
+        if std.f64.abs(dx) < 0.0001 {
+            if x0 < o.x - hx || x0 > o.x + hx { continue }
+        } else {
+            let ta = (o.x - hx - x0) / dx
+            let tb = (o.x + hx - x0) / dx
+            tmin = std.f64.max(tmin, std.f64.min(ta, tb))
+            tmax = std.f64.min(tmax, std.f64.max(ta, tb))
+        }
+        if std.f64.abs(dy) < 0.0001 {
+            if y0 < o.y - hy || y0 > o.y + hy { continue }
+        } else {
+            let ta = (o.y - hy - y0) / dy
+            let tb = (o.y + hy - y0) / dy
+            tmin = std.f64.max(tmin, std.f64.min(ta, tb))
+            tmax = std.f64.min(tmax, std.f64.max(ta, tb))
+        }
+        if std.f64.abs(dz) < 0.0001 {
+            if z0 < o.z - hz || z0 > o.z + hz { continue }
+        } else {
+            let ta = (o.z - hz - z0) / dz
+            let tb = (o.z + hz - z0) / dz
+            tmin = std.f64.max(tmin, std.f64.min(ta, tb))
+            tmax = std.f64.min(tmax, std.f64.max(ta, tb))
+        }
+        if tmin <= tmax { return true }
+    }
+    false
+}
+
+pub fn bake(scene: bloodframe.scene.Scene, frame_f: f64,
+            lights: Vec<bloodframe.scene.DrawLight>) -> Vec<DrawProbe> {
+    let out: Vec<DrawProbe> = []
+    if scene.bounce <= 0.0 { return out }
+    for ix in 0..4 {
+        for iy in 0..2 {
+            for iz in 0..6 {
+                let px = -3.0 + ix.to_f64() * 2.0
+                let py = -1.2 + iy.to_f64() * 2.4
+                let pz = 2.0 - iz.to_f64() * 2.4
+                let r = 0.0
+                let g = 0.0
+                let b = 0.0
+                for li in 0..lights.len() {
+                    let l = lights[li]
+                    let dx = px - l.x
+                    let dy = py - l.y
+                    let dz = pz - l.z
+                    let occ = if occluded(scene, px, py, pz, l.x, l.y, l.z, -1) { 0.12 } else { 1.0 }
+                    let fall = occ * l.intensity / (1.0 + dx * dx + dy * dy + dz * dz)
+                    let (lr, lg, lb) = hex_rgb(l.color)
+                    r += lr * fall
+                    g += lg * fall
+                    b += lb * fall
+                }
+                for oi in 0..scene.objects.len() {
+                    let o = scene.objects[oi]
+                    if o.emissive <= 0.0 { continue }
+                    if frame_f < o.delay.to_f64() { continue }
+                    let dx = px - o.x
+                    let dy = py - o.y
+                    let dz = pz - o.z
+                    let occ = if occluded(scene, px, py, pz, o.x, o.y, o.z, oi.to_i64()) { 0.12 } else { 1.0 }
+                    let fall = occ * o.emissive * 0.8 / (1.0 + dx * dx + dy * dy + dz * dz)
+                    let (lr, lg, lb) = hex_rgb(o.color)
+                    r += lr * fall
+                    g += lg * fall
+                    b += lb * fall
+                }
+                out.push(move DrawProbe {
+                    x: px, y: py, z: pz,
+                    r: r * scene.bounce, g: g * scene.bounce, b: b * scene.bounce,
+                })
+            }
+        }
+    }
+    out
+}

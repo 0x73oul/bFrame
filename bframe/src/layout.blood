@@ -1,0 +1,91 @@
+namespace bloodframe.layout
+
+// Layout: 9-point anchors and flex groups, computed per format.
+
+priv fn half_extents(aspect: f64) -> (f64, f64) {
+    let half_h = 2.548
+    (half_h * aspect, half_h)
+}
+
+// Anchor base position: "top-left", "top", "top-right", "left", "center",
+// "right", "bottom-left", "bottom", "bottom-right". The object's x/y then
+// act as offsets from the anchor. Empty anchor = plain x/y.
+pub fn anchor_pos(obj: bloodframe.scene.Obj, aspect: f64, headline: str, offer: str) -> (f64, f64, bool) {
+    if obj.anchor == "" { return (obj.x, obj.y, false) }
+    let (hw, hh) = half_extents(aspect)
+    let ax = 0.0
+    let ay = 0.0
+    if obj.anchor == "top-left" || obj.anchor == "left" || obj.anchor == "bottom-left" {
+        ax = -hw + obj.margin
+    }
+    if obj.anchor == "top-right" || obj.anchor == "right" || obj.anchor == "bottom-right" {
+        ax = hw - obj.margin
+    }
+    if obj.anchor == "top-left" || obj.anchor == "top" || obj.anchor == "top-right" {
+        ay = hh - obj.margin
+    }
+    if obj.anchor == "bottom-left" || obj.anchor == "bottom" || obj.anchor == "bottom-right" {
+        ay = -hh + obj.margin
+    }
+    // Edge anchors align the object's edge, not its center.
+    let text = obj.text.clone()
+    if text == "$$headline" { text = headline.clone() }
+    if text == "$$offer" { text = offer.clone() }
+    let half = extent(obj, text) / 2.0
+    if ax < 0.0 { ax += half }
+    if ax > 0.0 { ax -= half }
+    (ax + obj.x, ay + obj.y, true)
+}
+
+// Approximate on-screen extent of an object, for flex layout.
+priv fn extent(obj: bloodframe.scene.Obj, text: str) -> f64 {
+    if obj.kind == "text" {
+        text.len().to_f64() * obj.size * 0.62
+    } else if obj.kind == "footage" || obj.kind == "image" || obj.kind == "gltf" {
+        2.2 * obj.scale
+    } else {
+        2.0 * obj.scale
+    }
+}
+
+// Flex position for object `idx` if it belongs to a group: members of the
+// same group lay out in scene order along group_dir ("row" left->right,
+// "column" top->bottom), centered on the group's anchor point (first
+// member's anchor/x/y), separated by gap. Returns (x, y, in_group).
+pub fn group_pos(objects: Vec<bloodframe.scene.Obj>, idx: u64, aspect: f64, headline: str, offer: str) -> (f64, f64, bool) {
+    let obj = objects[idx]
+    if obj.group == "" { return (0.0, 0.0, false) }
+    let total = 0.0
+    let before = 0.0
+    let count: u64 = 0
+    let first: u64 = idx
+    for i in 0..objects.len() {
+        let m = objects[i]
+        if m.group != obj.group { continue }
+        if count == 0 { first = i }
+        let text = m.text.clone()
+        if text == "$$headline" { text = headline.clone() }
+        if text == "$$offer" { text = offer.clone() }
+        let e = extent(m, text)
+        if i < idx { before += e + obj.gap }
+        total += e
+        count += 1
+    }
+    if count > 1 { total += obj.gap * (count - 1).to_f64() }
+    let lead = objects[first]
+    let (cx, cy, _anchored) = anchor_pos(lead, aspect, headline, offer)
+    let my_text = obj.text.clone()
+    if my_text == "$$headline" { my_text = headline.clone() }
+    if my_text == "$$offer" { my_text = offer.clone() }
+    let mine = extent(obj, my_text)
+    let offset = -total / 2.0 + before + mine / 2.0
+    let (hw, hh) = half_extents(aspect)
+    let available = if obj.group_dir == "column" { hh * 2.0 - 0.7 } else { hw * 2.0 - 0.7 }
+    if total > available && total > 0.0 { offset = offset * available / total }
+    if obj.group_dir == "column" {
+        (cx, cy - offset, true)
+    } else {
+        (cx + offset, cy, true)
+    }
+}
+

@@ -1,0 +1,83 @@
+namespace bloodframe.plan
+
+// Render planning: 10-frame segments hashed by everything visible in them.
+// An axis counts from its text object's entrance frame onward.
+
+@overflow(wrap)
+priv fn fnv(hash_in: u64, bytes: [u8]) -> u64 {
+    let hash = hash_in
+    for i in 0..bytes.len() {
+        hash = (hash ^ bytes[i].to_u64()) * 1099511628211
+    }
+    hash
+}
+
+@overflow(wrap)
+priv fn fnv_u64(hash_in: u64, value: u64) -> u64 {
+    let hash = hash_in
+    let v = value
+    for _ in 0..8 {
+        hash = (hash ^ (v % 256)) * 1099511628211
+        v = v / 256
+    }
+    hash
+}
+
+/// Plan rendering every variant in 30-frame segments. A segment's hash only
+/// includes the variant axes that can affect it: the headline matters in the
+pub fn build(scene: bloodframe.scene.Scene) -> bloodframe.scene.Plan {
+    let variants = bloodframe.scene.variant_count(scene)
+    let seg_len: u64 = 10
+    // An axis affects every segment from its text object's entrance onward:
+    // the headline/offer stay on screen, so later segments differ too.
+    // (Hashing them only into opening/closing segments reused wrong frames.)
+    let headline_from: u64 = 18446744073709551615
+    let offer_from: u64 = 18446744073709551615
+    for idx in 0..scene.objects.len() {
+        if scene.objects[idx].text == "$$headline" && scene.objects[idx].delay < headline_from {
+            headline_from = scene.objects[idx].delay
+        }
+        if scene.objects[idx].text == "$$offer" && scene.objects[idx].delay < offer_from {
+            offer_from = scene.objects[idx].delay
+        }
+    }
+    // Canonical scene fingerprint: every field that can affect a pixel,
+    // with the variant axes blanked (they enter the hash per segment,
+    // only once visible). Hashing a hand-picked field subset let stale
+    // cached frames survive scene edits (transmission, camera, grade…).
+    let canonical = scene
+    canonical.headlines = []
+    canonical.offers = []
+    let base_hash = fnv(1469598103934665603, std.bytes.of_str(std.json.encode(canonical)))
+    let seen: Vec<u64> = []
+    let segments: Vec<bloodframe.scene.Segment> = []
+    let unique: u64 = 0
+    for v in 0..variants {
+        let (hi, fi, oi) = bloodframe.scene.decode_variant(scene, v)
+        let from: u64 = 0
+        while from < scene.frames {
+            let to = if from + seg_len < scene.frames { from + seg_len } else { scene.frames }
+            let hash: u64 = base_hash
+            hash = fnv_u64(hash, fi)
+            hash = fnv_u64(hash, from)
+            if to > headline_from { hash = fnv_u64(hash, hi) }
+            if to > offer_from { hash = fnv_u64(hash, oi) }
+            let reused = seen.contains(hash)
+            if !reused {
+                seen.push(hash)
+                unique += to - from
+            }
+            segments.push(move bloodframe.scene.Segment {
+                variant: v, from: from, to: to, hash: hash, reused: reused,
+            })
+            from = to
+        }
+    }
+    bloodframe.scene.Plan {
+        variants: variants,
+        frames_per_variant: scene.frames,
+        total_frames: variants * scene.frames,
+        unique_frames: unique,
+        segments: move segments,
+    }
+}

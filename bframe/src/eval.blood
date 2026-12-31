@@ -1,0 +1,489 @@
+namespace bloodframe.eval
+
+priv fn clone_draw(d: bloodframe.scene.DrawObj) -> bloodframe.scene.DrawObj {
+    std.json.decode<bloodframe.scene.DrawObj>(std.json.encode(d)) ?? d
+}
+
+priv fn clone_obj(o: bloodframe.scene.Obj) -> bloodframe.scene.Obj {
+    std.json.decode<bloodframe.scene.Obj>(std.json.encode(o)) ?? o
+}
+
+/// Evaluate one frame deterministically: scene + frame + variant -> draw list.
+pub fn evaluate(scene: bloodframe.scene.Scene, frame_f: f64, variant: u64) -> bloodframe.scene.DrawList {
+    let frame = frame_f.to_u64()
+    let variants = bloodframe.scene.variant_count(scene)
+    let v = if variants > 0 { variant % variants } else { 0 }
+    let (hi, fi, oi) = bloodframe.scene.decode_variant(scene, v)
+    let headline = if scene.headlines.len() > 0 { scene.headlines[hi].clone() } else { "" }
+    let offer = if scene.offers.len() > 0 { scene.offers[oi].clone() } else { "" }
+    let width = scene.width
+    let height = scene.height
+    if scene.formats.len() > 0 && scene.formats[fi].len() >= 2 {
+        width = scene.formats[fi][0]
+        height = scene.formats[fi][1]
+    }
+    let fps = if scene.fps > 0 { scene.fps } else { 30 }
+    let t = frame_f / fps.to_f64()
+    let aspect = width.to_f64() / height.to_f64()
+    let spread = if aspect < 1.0 { 0.55 + 0.45 * aspect } else { 1.0 }
+    let source_ms = bloodframe.edit.source_ms_at(scene, frame, fps)
+    let (caption, active_word) = bloodframe.edit.caption_at(scene, source_ms)
+    // Nested sequences: expand kind:"sequence" objects (src = name)
+    // into their children, time-shifted by clip_in, offset/scaled by
+    // the sequence object. Depth-limited; unknown names are skipped.
+    let objects: Vec<bloodframe.scene.Obj> = []
+    for o in scene.objects { objects.push(clone_obj(o)) }
+    for _depth in 0..3 {
+        let expanded: Vec<bloodframe.scene.Obj> = []
+        let any_seq = false
+        for o in move objects {
+            if o.kind != "sequence" {
+                expanded.push(move o)
+                continue
+            }
+            any_seq = true
+            for seq in scene.sequences {
+                if seq.name != o.src { continue }
+                for child in seq.objects {
+                    let c = clone_obj(child)
+                    c.x += o.x
+                    c.y += o.y
+                    c.z += o.z
+                    c.scale *= o.scale
+                    c.delay += o.clip_in
+                    c.clip_in += o.clip_in
+                    let seq_end = o.clip_in + seq.frames
+                    let child_end = if c.clip_out > 0 { c.clip_out + o.clip_in } else { seq_end }
+                    c.clip_out = if o.clip_out > 0 && o.clip_out < child_end { o.clip_out } else { child_end }
+                    if o.fade_in > 0 { c.fade_in = o.fade_in }
+                    if o.fade_out > 0 { c.fade_out = o.fade_out }
+                    let shifted: Vec<bloodframe.scene.Key> =
+                        std.json.decode<Vec<bloodframe.scene.Key>>(std.json.encode(c.keys)) ?? []
+                    for ki in 0..shifted.len() {
+                        shifted[ki].frame += o.clip_in
+                    }
+                    c.keys = move shifted
+                    expanded.push(move c)
+                }
+            }
+        }
+        objects = move expanded
+        if !any_seq { break }
+    }
+    let drawn: Vec<bloodframe.scene.DrawObj> = []
+    // World transforms per scene object index, for parent composition.
+    // Parents must precede children; missing/clipped parent = no parent.
+    let world_x: Vec<f64> = []
+    let world_y: Vec<f64> = []
+    let world_z: Vec<f64> = []
+    let world_scale: Vec<f64> = []
+    let world_opacity: Vec<f64> = []
+    for _ in 0..objects.len() {
+        world_x.push(0.0)
+        world_y.push(0.0)
+        world_z.push(0.0)
+        world_scale.push(0.0)
+        world_opacity.push(0.0)
+    }
+    for idx in 0..objects.len() {
+        let o = objects[idx]
+        let clip_end = if o.clip_out > 0 { o.clip_out.to_f64() } else { scene.frames.to_f64() + 1.0 }
+        if frame_f < o.clip_in.to_f64() || frame_f >= clip_end { continue }
+        let fade = bloodframe.anim.clamp01(
+            (if o.fade_in > 0 { (frame_f - o.clip_in.to_f64()) / o.fade_in.to_f64() } else { 1.0 }) *
+            (if o.fade_out > 0 { (clip_end - frame_f) / o.fade_out.to_f64() } else { 1.0 }))
+        // Stagger: same-group members enter stagger frames apart.
+        let stagger_index: u64 = 0
+        if o.stagger > 0 && o.group != "" {
+            for j in 0..idx {
+                if objects[j].group == o.group { stagger_index += 1 }
+            }
+        }
+        let delay_eff = (o.delay + stagger_index * o.stagger).to_f64()
+        // Time remap: speed scales local time and keyframe lookup.
+        let speed = if o.speed > 0.0 { o.speed } else { 1.0 }
+        // Speed ramping: speed_keys define a speed curve over clip
+        // time; anim_frame is its analytic integral (trapezoids).
+        let anim_frame = if o.speed_keys.len() > 0 {
+            o.clip_in.to_f64() + ramp_integral(o.speed_keys, frame_f - o.clip_in.to_f64())
+        } else {
+            o.clip_in.to_f64() + (frame_f - o.clip_in.to_f64()) * speed
+        }
+        let local = if anim_frame > delay_eff { (anim_frame - delay_eff) / fps.to_f64() } else { 0.0 }
+        let s = bloodframe.anim.spring(local)
+        let scale = o.scale * (if s > 0.0 { s } else { 0.0 })
+        let bob = std.f64.sin(t * 2.0 + idx.to_f64() * 1.7) * o.float_amp
+        let text = o.text.clone()
+        if text == "$$headline" { text = headline.clone() }
+        if text == "$$offer" { text = offer.clone() }
+        if o.uppercase { text = std.text.ascii_upper_str(text) }
+        if o.reveal > 0 && text.len() > 0 {
+            let progress = bloodframe.anim.clamp01((anim_frame - delay_eff) / o.reveal.to_f64())
+            let shown = (progress * text.len().to_f64()).to_u64()
+            if shown < text.len() {
+                text = std.text.from_utf8_slice(std.bytes.of_str(text)[..shown]) ?? text
+            }
+        }
+        let (gx, gy, in_group) = bloodframe.layout.group_pos(objects, idx, aspect, headline, offer)
+        let (ax, ay, anchored) = bloodframe.layout.anchor_pos(o, aspect, headline, offer)
+        let base_x = if in_group { gx } else if anchored { ax } else { o.x * spread }
+        let base_y = if in_group { gy } else if anchored { ay } else { o.y + bob + (1.0 - s) * -0.35 }
+        let kx = bloodframe.anim.keyed(o, 0, anim_frame)
+        let ky = bloodframe.anim.keyed(o, 1, anim_frame)
+        let kz = bloodframe.anim.keyed(o, 2, anim_frame)
+        let kscale = bloodframe.anim.keyed(o, 3, anim_frame)
+        let kopacity = bloodframe.anim.keyed(o, 4, anim_frame)
+        let krot_x = bloodframe.anim.keyed(o, 5, anim_frame)
+        let krot_y = bloodframe.anim.keyed(o, 6, anim_frame)
+        let krot_z = bloodframe.anim.keyed(o, 7, anim_frame)
+        let quat = bloodframe.anim.quat_at(o, anim_frame)
+        let base_obj = bloodframe.scene.DrawObj {
+            kind: o.kind.clone(),
+            text: text,
+            x: if kx == .None { base_x } else { (kx ?? o.x) * spread },
+            y: if ky == .None { base_y } else { ky ?? o.y },
+            z: if kz == .None { o.z } else { kz ?? o.z },
+            scale: if kscale == .None { scale } else { kscale ?? scale },
+            size: o.size * (if aspect < 1.0 { 0.8 } else { 1.0 }),
+            rot_x: if krot_x == .None { o.spin * 0.6 * t } else { krot_x ?? 0.0 },
+            rot_y: if krot_y == .None { o.spin * t } else { krot_y ?? 0.0 },
+            opacity: (if kopacity == .None { bloodframe.anim.clamp01(local * 3.0) } else { bloodframe.anim.clamp01(kopacity ?? 1.0) }) * fade,
+            color: bloodframe.brand.resolve(o.color, scene.brand),
+            roughness: o.roughness,
+            metalness: o.metalness,
+            transmission: o.transmission,
+            clearcoat: o.clearcoat,
+            source_ms: source_ms,
+            src: o.src.clone(),
+            sx: o.sx,
+            sy: o.sy,
+            sz: o.sz,
+            emissive: o.emissive,
+            material: o.material.clone(),
+            rot_z: krot_z ?? 0.0,
+            font: o.font.clone(),
+            weight: o.weight,
+            tracking: o.tracking,
+            leading: o.leading,
+            align: o.align.clone(),
+            wrap: o.wrap,
+            stroke: bloodframe.brand.resolve(o.stroke, scene.brand),
+            quat_x: quat.0, quat_y: quat.1, quat_z: quat.2, quat_w: quat.3, has_quat: quat.4,
+            normal_map: o.normal_map.clone(), normal_scale: o.normal_scale,
+            grip_x: o.grip_x, grip_y: o.grip_y, grip_z: o.grip_z, grip: o.grip,
+            blend: o.blend.clone(),
+            adj_exposure: o.adj_exposure, adj_saturation: o.adj_saturation,
+            adj_contrast: o.adj_contrast, adj_hue: o.adj_hue,
+            mask: o.mask.clone(), mask_feather: o.mask_feather,
+            mask_invert: o.mask_invert,
+            key_color: o.key_color.clone(),
+            key_tolerance: o.key_tolerance, key_softness: o.key_softness,
+            lane: o.lane,
+        }
+        // Tracking: authored track points (world x/y, scale factor)
+        // override position -- match-move an element to footage.
+        if o.track.len() > 0 {
+            let tp = track_at(o.track, anim_frame)
+            base_obj.x = tp.0
+            base_obj.y = tp.1
+            base_obj.scale = base_obj.scale * tp.2
+        }
+        if o.parent >= 0 && o.parent.to_u64() < idx && world_scale[o.parent.to_u64()] > 0.0 {
+            let p = o.parent.to_u64()
+            base_obj.x = world_x[p] + base_obj.x * world_scale[p]
+            base_obj.y = world_y[p] + base_obj.y * world_scale[p]
+            base_obj.z = world_z[p] + base_obj.z * world_scale[p]
+            base_obj.scale = base_obj.scale * world_scale[p]
+            base_obj.opacity = base_obj.opacity * world_opacity[p]
+        }
+        world_x[idx] = base_obj.x
+        world_y[idx] = base_obj.y
+        world_z[idx] = base_obj.z
+        world_scale[idx] = base_obj.scale
+        world_opacity[idx] = base_obj.opacity
+        if bloodframe.prefabs.is_prefab(o.kind) {
+            let parts = bloodframe.prefabs.expand(base_obj, o.kind, t, local)
+            for part_obj in move parts {
+                drawn.push(move part_obj)
+            }
+        } else {
+            drawn.push(move base_obj)
+        }
+    }
+    let cam = camera_at(scene, frame_f, t)
+    let draw_lights: Vec<bloodframe.scene.DrawLight> = []
+    for li in 0..scene.lights.len() {
+        let l = scene.lights[li]
+        let on = if frame_f >= l.delay.to_f64() { 1.0 } else { 0.0 }
+        let flick = if l.flicker > 0.0 {
+            1.0 - l.flicker * (0.5 + 0.5 * std.f64.sin(t * 47.0 + li.to_f64() * 13.7)
+                * std.f64.sin(t * 31.0 + li.to_f64() * 7.1))
+        } else { 1.0 }
+        draw_lights.push(move bloodframe.scene.DrawLight {
+            x: l.x, y: l.y, z: l.z, color: bloodframe.brand.resolve(l.color, scene.brand),
+            intensity: l.intensity * on * flick,
+            kind: l.kind.clone(), angle: l.angle, penumbra: l.penumbra,
+            target_x: l.target_x, target_y: l.target_y, target_z: l.target_z,
+        })
+    }
+    let probes = bloodframe.probes.bake(scene, frame_f, draw_lights)
+    // Multi-track compositing: higher lanes draw on top (stable).
+    let sorted_drawn: Vec<bloodframe.scene.DrawObj> = []
+    let max_lane: u64 = 0
+    for d in drawn { if d.lane > max_lane { max_lane = d.lane } }
+    for lane in 0..(max_lane + 1) {
+        for d in drawn {
+            if d.lane == lane { sorted_drawn.push(clone_draw(d)) }
+        }
+    }
+    bloodframe.scene.DrawList {
+        name: scene.name.clone(),
+        width: width,
+        height: height,
+        fps: fps,
+        frames: scene.frames,
+        frame: frame,
+        variant: v,
+        variants: variants,
+        headline: headline,
+        offer: offer,
+        background: bloodframe.brand.resolve(scene.background, scene.brand),
+        caption: move caption,
+        active_word: move active_word,
+        source_ms: source_ms,
+        objects: move sorted_drawn,
+        score: 0,
+        won: false,
+        cam_x: cam.0,
+        cam_y: cam.1,
+        cam_z: cam.2,
+        look_x: cam.3,
+        look_y: cam.4,
+        look_z: cam.5,
+        fov: cam.6,
+        lights: move draw_lights,
+        fog: scene.fog,
+        fog_color: bloodframe.brand.resolve(scene.fog_color, scene.brand),
+        shutter: scene.shutter,
+        bloom: scene.bloom,
+        grain: scene.grain,
+        denoise: scene.denoise,
+        render_scale: scene.render_scale,
+        vignette: scene.vignette,
+        chromatic: scene.chromatic,
+        exposure: scene.exposure,
+        quality: scene.quality.clone(),
+        env: scene.env,
+        lens: scene.lens,
+        dof: scene.dof,
+        focus: scene.focus,
+        particles: bloodframe.particles.emit(scene.emitters, frame_f, fps, scene.brand, scene.quality),
+        time: t,
+        probes: move probes,
+        camcorder: scene.camcorder,
+        ground: scene.ground,
+        contact_shadow: scene.contact_shadow,
+        env_mode: scene.env_mode.clone(),
+        env_src: scene.env_src.clone(),
+        ao: scene.ao,
+        tears: scene.tears,
+        lut_cube: scene.lut_cube.clone(),
+        lut_intensity: scene.lut_intensity,
+        font: scene.brand.font.clone(),
+        fonts: scene.fonts.clone(),
+        caption_style: scene.caption_style.clone(),
+        sky_top: bloodframe.brand.resolve(scene.sky_top, scene.brand),
+        sky_horizon: bloodframe.brand.resolve(scene.sky_horizon, scene.brand),
+        tonemap: scene.tonemap.clone(),
+        scatter_count: scene.scatter_count,
+        scatter_kind: scene.scatter_kind.clone(),
+        scatter_color: bloodframe.brand.resolve(scene.scatter_color, scene.brand),
+        scatter_seed: scene.scatter_seed,
+        scatter_area: scene.scatter_area,
+    }
+}
+
+
+// Camera path: interpolate each property between keys defining it.
+// Handheld shake is deterministic (sum of sines), so replays match.
+priv fn ramp_integral(keys: Vec<bloodframe.scene.SpeedKey>, t: f64) -> f64 {
+    if t <= 0.0 { return 0.0 }
+    let total = 0.0
+    let prev_frame = 0.0
+    let prev_speed = keys[0].speed
+    if keys[0].frame.to_f64() > 0.0 {
+        let seg_end = if t < keys[0].frame.to_f64() { t } else { keys[0].frame.to_f64() }
+        total += prev_speed * seg_end
+        if t <= keys[0].frame.to_f64() { return total }
+        prev_frame = keys[0].frame.to_f64()
+    }
+    for i in 1..keys.len() {
+        let kf = keys[i].frame.to_f64()
+        if t <= kf {
+            let span = kf - prev_frame
+            let u = if span > 0.0 { (t - prev_frame) / span } else { 0.0 }
+            let speed_now = prev_speed + (keys[i].speed - prev_speed) * u
+            return total + (prev_speed + speed_now) * 0.5 * (t - prev_frame)
+        }
+        total += (prev_speed + keys[i].speed) * 0.5 * (kf - prev_frame)
+        prev_frame = kf
+        prev_speed = keys[i].speed
+    }
+    total + prev_speed * (t - prev_frame)
+}
+
+priv fn track_at(track: Vec<bloodframe.scene.TrackPoint>, frame: f64) -> (f64, f64, f64) {
+    if frame <= track[0].frame.to_f64() {
+        return (track[0].x, track[0].y, track[0].scale)
+    }
+    for i in 1..track.len() {
+        if frame <= track[i].frame.to_f64() {
+            let a = track[i - 1]
+            let b = track[i]
+            let span = b.frame.to_f64() - a.frame.to_f64()
+            let u = if span > 0.0 { (frame - a.frame.to_f64()) / span } else { 1.0 }
+            let e = u * u * (3.0 - 2.0 * u)
+            return (a.x + (b.x - a.x) * e, a.y + (b.y - a.y) * e,
+                a.scale + (b.scale - a.scale) * e)
+        }
+    }
+    let last = track[track.len() - 1]
+    (last.x, last.y, last.scale)
+}
+
+priv fn active_camera(scene: bloodframe.scene.Scene, frame: f64)
+    -> Vec<bloodframe.scene.CamKey> {
+    // Multicam: cuts select an angle; last cut at or before frame wins.
+    let angle_name = ""
+    for cut in scene.cuts {
+        if frame >= cut.at.to_f64() { angle_name = cut.angle.clone() }
+    }
+    if angle_name != "" {
+        for angle in scene.angles {
+            if angle.name == angle_name { return std.json.decode<Vec<bloodframe.scene.CamKey>>(std.json.encode(angle.camera)) ?? [] }
+        }
+    }
+    std.json.decode<Vec<bloodframe.scene.CamKey>>(std.json.encode(scene.camera)) ?? []
+}
+
+priv fn cam_prop(scene: bloodframe.scene.Scene, keys: Vec<bloodframe.scene.CamKey>, prop: u64, frame: f64, fallback: f64) -> f64 {
+    if scene.camera_smooth {
+        // Catmull-Rom through keys defining this property: C1 path,
+        // no velocity kinks at keys. Endpoints clamp.
+        let frames: Vec<f64> = []
+        let vals: Vec<f64> = []
+        for i in 0..keys.len() {
+            let k = keys[i]
+            let v: Option<f64> = match prop {
+                0 => k.x, 1 => k.y, 2 => k.z, 3 => k.look_x,
+                4 => k.look_y, 5 => k.look_z, _ => k.fov,
+            }
+            if v is .Some(value) {
+                frames.push(k.frame.to_f64())
+                vals.push(value)
+            }
+        }
+        if vals.len() >= 3 {
+            if frame <= frames[0] { return vals[0] }
+            let last = vals.len() - 1
+            if frame >= frames[last] { return vals[last] }
+            for i in 0..last {
+                if frame <= frames[i + 1] {
+                    let u = (frame - frames[i]) / (frames[i + 1] - frames[i])
+                    let p0 = if i == 0 { vals[0] } else { vals[i - 1] }
+                    let p1 = vals[i]
+                    let p2 = vals[i + 1]
+                    let p3 = if i + 2 <= last { vals[i + 2] } else { vals[last] }
+                    let u2 = u * u
+                    let u3 = u2 * u
+                    return 0.5 * ((2.0 * p1) + (-p0 + p2) * u
+                        + (2.0 * p0 - 5.0 * p1 + 4.0 * p2 - p3) * u2
+                        + (-p0 + 3.0 * p1 - 3.0 * p2 + p3) * u3)
+                }
+            }
+        }
+    }
+    let prev_frame: f64 = 0.0
+    let prev_val = fallback
+    let have_prev = false
+    for i in 0..keys.len() {
+        let k = keys[i]
+        let v: Option<f64> = match prop {
+            0 => k.x,
+            1 => k.y,
+            2 => k.z,
+            3 => k.look_x,
+            4 => k.look_y,
+            5 => k.look_z,
+            _ => k.fov,
+        }
+        if v is .Some(value) {
+            if frame <= k.frame.to_f64() {
+                if !have_prev { return value }
+                if k.frame.to_f64() == prev_frame { return value }
+                let u = (frame - prev_frame) / (k.frame.to_f64() - prev_frame)
+                let eased = bloodframe.anim.ease_apply(keys[i - 1].ease, u)
+                return prev_val + (value - prev_val) * eased
+            }
+            prev_frame = k.frame.to_f64()
+            prev_val = value
+            have_prev = true
+        }
+    }
+    prev_val
+}
+
+priv fn camera_raw(scene: bloodframe.scene.Scene, frame: f64, t: f64)
+    -> (f64, f64, f64, f64, f64, f64, f64) {
+    let keys = active_camera(scene, frame)
+    let cam_track: (f64, f64, f64) = if scene.camera_track.len() > 0 {
+        track_at(scene.camera_track, frame)
+    } else { (0.0, 0.0, 1.0) }
+    let shake = scene.shake
+    let sx = shake * (std.f64.sin(t * 7.3) * 0.6 + std.f64.sin(t * 13.1) * 0.4)
+    let sy = shake * (std.f64.sin(t * 8.9 + 1.7) * 0.6 + std.f64.sin(t * 15.7) * 0.4)
+    (
+        cam_prop(scene, keys, 0, frame, 0.0) + sx + cam_track.0,
+        cam_prop(scene, keys, 1, frame, 0.0) + sy + cam_track.1,
+        cam_prop(scene, keys, 2, frame, 7.0),
+        cam_prop(scene, keys, 3, frame, 0.0) + sx * 0.5,
+        cam_prop(scene, keys, 4, frame, 0.0) + sy * 0.5,
+        cam_prop(scene, keys, 5, frame, 0.0),
+        cam_prop(scene, keys, 6, frame, 40.0),
+    )
+}
+
+// Stabilization: gaussian smoothing of the camera path over a
+// window (stabilize 0..1 -> radius up to 12 frames), deterministic
+// because it samples the same pure camera function.
+priv fn camera_at(scene: bloodframe.scene.Scene, frame: f64, t: f64)
+    -> (f64, f64, f64, f64, f64, f64, f64) {
+    let center = camera_raw(scene, frame, t)
+    if scene.stabilize <= 0.0 { return center }
+    let amount = if scene.stabilize > 1.0 { 1.0 } else { scene.stabilize }
+    let radius = amount * 12.0
+    let fps = scene.fps.to_f64()
+    let sum_x = 0.0
+    let sum_y = 0.0
+    let sum_lx = 0.0
+    let sum_ly = 0.0
+    let wsum = 0.0
+    let steps: u64 = 12
+    for i in 0..(steps + 1) {
+        let off = -radius + (2.0 * radius) * i.to_f64() / steps.to_f64()
+        let w = std.f64.exp(-(off * off) / (2.0 * radius * radius * 0.25 + 0.001))
+        let c = camera_raw(scene, frame + off, t + off / fps)
+        sum_x += c.0 * w
+        sum_y += c.1 * w
+        sum_lx += c.3 * w
+        sum_ly += c.4 * w
+        wsum += w
+    }
+    let blend = amount
+    (center.0 + (sum_x / wsum - center.0) * blend,
+     center.1 + (sum_y / wsum - center.1) * blend,
+     center.2,
+     center.3 + (sum_lx / wsum - center.3) * blend,
+     center.4 + (sum_ly / wsum - center.4) * blend,
+     center.5, center.6)
+}

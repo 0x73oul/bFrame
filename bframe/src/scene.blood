@@ -1,0 +1,478 @@
+namespace bloodframe.scene
+
+// Bloodframe: a clean-room, raea-inspired render engine core in Blood.
+//
+// A film is data. The scene is JSON (easy for humans and AI agents to write):
+// objects, timing, and variant axes (headlines x formats x offers). This
+// Blood kernel evaluates any frame deterministically -- same scene + frame +
+// variant always yields the same draw list, on native and on WebAssembly --
+// and plans variant renders with segment reuse, so changing a headline only
+// re-renders the segments that actually contain it. The host (Three.js in
+// the browser) only draws what Blood computed.
+//
+// No raea code is used; this is an independent implementation of the concept.
+
+// Scene data model + variant axes + parsing. The kernel decides, hosts draw.
+
+// One keyframe. Only the properties present are keyed; the kernel
+// interpolates each property between the keys that define it, applying
+// the starting key's easing ("linear", "in", "out", "inout", "spring").
+@derive(std.Json)
+pub struct Key {
+    pub frame: u64 = 0
+    pub x: Option<f64> = .None
+    pub y: Option<f64> = .None
+    pub z: Option<f64> = .None
+    pub scale: Option<f64> = .None
+    pub opacity: Option<f64> = .None
+    pub rot_x: Option<f64> = .None
+    pub rot_y: Option<f64> = .None
+    pub rot_z: Option<f64> = .None
+    pub ease: str = "inout"
+    pub bezier: Vec<f64> = []
+}
+
+@derive(std.Json, Copy)
+pub struct TrackPoint {
+    pub frame: u64 = 0
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub scale: f64 = 1.0
+}
+
+@derive(std.Json, Copy)
+pub struct SpeedKey {
+    pub frame: u64 = 0
+    pub speed: f64 = 1.0
+}
+
+@derive(std.Json)
+pub struct Obj {
+    pub kind: str
+    pub text: str = ""
+    pub x: f64 = 0.0
+    pub y: f64 = 0.0
+    pub z: f64 = 0.0
+    pub scale: f64 = 1.0
+    pub size: f64 = 0.4
+    pub color: str = "#ffffff"
+    pub roughness: f64 = 0.45
+    pub metalness: f64 = 0.0
+    pub transmission: f64 = 0.0
+    pub clearcoat: f64 = 0.0
+    pub delay: u64 = 0
+    pub spin: f64 = 0.0
+    pub float_amp: f64 = 0.0
+    pub src: str = ""
+    pub keys: Vec<Key> = []
+    pub anchor: str = ""
+    pub margin: f64 = 0.35
+    pub group: str = ""
+    pub group_dir: str = "row"
+    pub gap: f64 = 0.3
+    pub sx: f64 = 1.0
+    pub sy: f64 = 1.0
+    pub sz: f64 = 1.0
+    pub emissive: f64 = 0.0
+    pub material: str = ""
+    pub player: bool = false
+    pub collect: bool = false
+    pub platform: bool = false
+    pub clip_in: u64 = 0
+    pub clip_out: u64 = 0
+    pub fade_in: u64 = 0
+    pub fade_out: u64 = 0
+    pub parent: i64 = -1
+    pub speed: f64 = 1.0
+    pub stagger: u64 = 0
+    pub reveal: u64 = 0
+    pub font: str = ""
+    pub weight: u64 = 700
+    pub tracking: f64 = 0.0
+    pub leading: f64 = 1.15
+    pub align: str = "center"
+    pub wrap: f64 = 0.0
+    pub stroke: str = ""
+    pub uppercase: bool = false
+    pub normal_map: str = ""
+    pub normal_scale: f64 = 1.0
+    pub grip_x: f64 = 0.0
+    pub grip_y: f64 = 0.0
+    pub grip_z: f64 = 0.0
+    pub grip: bool = false
+    pub blend: str = "normal"
+    pub adj_exposure: f64 = 1.0
+    pub adj_saturation: f64 = 1.0
+    pub adj_contrast: f64 = 1.0
+    pub adj_hue: f64 = 0.0
+    pub mask: str = "none"
+    pub mask_feather: f64 = 0.08
+    pub mask_invert: bool = false
+    pub track: Vec<TrackPoint> = []
+    pub speed_keys: Vec<SpeedKey> = []
+    pub key_color: str = ""
+    pub key_tolerance: f64 = 0.35
+    pub key_softness: f64 = 0.12
+    pub lane: u64 = 0
+}
+
+// One camera keyframe; unset properties hold/interpolate like object keys.
+@derive(std.Json)
+pub struct CamKey {
+    pub frame: u64 = 0
+    pub x: Option<f64> = .None
+    pub y: Option<f64> = .None
+    pub z: Option<f64> = .None
+    pub look_x: Option<f64> = .None
+    pub look_y: Option<f64> = .None
+    pub look_z: Option<f64> = .None
+    pub fov: Option<f64> = .None
+    pub ease: str = "inout"
+}
+
+@derive(std.Json)
+pub struct Light {
+    pub x: f64 = 0.0
+    pub y: f64 = 3.0
+    pub z: f64 = 2.0
+    pub color: str = "#ffffff"
+    pub intensity: f64 = 30.0
+    pub flicker: f64 = 0.0
+    pub delay: u64 = 0
+    pub kind: str = "point"
+    pub angle: f64 = 0.6
+    pub penumbra: f64 = 0.4
+    pub target_x: f64 = 0.0
+    pub target_y: f64 = 0.0
+    pub target_z: f64 = 0.0
+}
+
+@derive(std.Json)
+pub struct DrawLight {
+    pub x: f64
+    pub y: f64
+    pub z: f64
+    pub color: str
+    pub intensity: f64
+    pub kind: str = "point"
+    pub angle: f64 = 0.6
+    pub penumbra: f64 = 0.4
+    pub target_x: f64 = 0.0
+    pub target_y: f64 = 0.0
+    pub target_z: f64 = 0.0
+}
+
+@derive(std.Json)
+pub struct Word {
+    pub word: str
+    pub start_ms: u64 = 0
+    pub end_ms: u64 = 0
+    pub keep: bool = true
+}
+
+@derive(std.Json)
+pub struct Brand {
+    pub primary: str = "#e91e3c"
+    pub accent: str = "#ffb224"
+    pub background: str = "#0c0a0a"
+    pub text: str = "#e8e4df"
+    pub muted: str = "#8d8883"
+    pub font: str = "sans"
+    pub fonts: Vec<FontDef> = []
+    pub caption_style: CaptionStyle = CaptionStyle {}
+}
+
+@derive(std.Json)
+pub struct FontDef {
+    pub name: str = ""
+    pub src: str = ""
+}
+
+@derive(std.Json)
+pub struct CaptionStyle {
+    pub font: str = ""
+    pub size: f64 = 1.0
+    pub color: str = "#ffffff"
+    pub highlight: str = "#ffb224"
+    pub background: str = "rgba(0,0,0,0.66)"
+    pub y: f64 = -1.55
+    pub uppercase: bool = false
+    pub normal_map: str = ""
+    pub normal_scale: f64 = 1.0
+}
+
+@derive(std.Json)
+pub struct Sequence {
+    pub name: str = ""
+    pub frames: u64 = 90
+    pub objects: Vec<Obj> = []
+}
+
+@derive(std.Json)
+pub struct Angle {
+    pub name: str = ""
+    pub camera: Vec<CamKey> = []
+}
+
+@derive(std.Json)
+pub struct Cut {
+    pub at: u64 = 0
+    pub angle: str = ""
+}
+
+@derive(std.Json)
+pub struct Scene {
+    pub version: u64 = 1
+    pub name: str = "untitled"
+    pub width: u64 = 1080
+    pub height: u64 = 1080
+    pub fps: u64 = 30
+    pub frames: u64 = 90
+    pub background: str = "#111111"
+    pub headlines: Vec<str> = []
+    pub offers: Vec<str> = []
+    pub formats: Vec<Vec<u64>> = []
+    pub objects: Vec<Obj> = []
+    pub words: Vec<Word> = []
+    pub camera: Vec<CamKey> = []
+    pub shake: f64 = 0.0
+    pub lights: Vec<Light> = []
+    pub fog: f64 = 0.0
+    pub fog_color: str = ""
+    pub shutter: f64 = 0.0
+    pub bloom: f64 = 0.0
+    pub grain: f64 = 0.0
+    pub denoise: f64 = 0.0
+    pub render_scale: f64 = 1.0
+    pub vignette: f64 = 0.0
+    pub chromatic: f64 = 0.0
+    pub exposure: f64 = 1.0
+    pub quality: str = "high"
+    pub env: f64 = 0.55
+    pub lens: f64 = 0.0
+    pub dof: f64 = 0.0
+    pub focus: f64 = 7.0
+    pub emitters: Vec<bloodframe.particles.Emitter> = []
+    pub bounce: f64 = 0.0
+    pub camcorder: bool = false
+    pub ground: bool = true
+    pub brand: Brand = Brand {}
+    pub fonts: Vec<FontDef> = []
+    pub caption_style: CaptionStyle = CaptionStyle {}
+    pub camera_smooth: bool = false
+    pub contact_shadow: f64 = 0.0
+    pub env_mode: str = "room"
+    pub env_src: str = ""
+    pub ao: f64 = 0.0
+    pub tears: f64 = 0.0
+    pub lut_cube: str = ""
+    pub lut_intensity: f64 = 1.0
+    pub sequences: Vec<Sequence> = []
+    pub angles: Vec<Angle> = []
+    pub cuts: Vec<Cut> = []
+    pub camera_track: Vec<TrackPoint> = []
+    pub stabilize: f64 = 0.0
+    pub sky_top: str = ""
+    pub sky_horizon: str = ""
+    pub tonemap: str = "aces"
+    pub scatter_count: u64 = 0
+    pub scatter_kind: str = "cone"
+    pub scatter_color: str = ""
+    pub scatter_seed: u64 = 1
+    pub scatter_area: f64 = 14.0
+}
+
+@derive(std.Json)
+pub struct DrawObj {
+    pub kind: str
+    pub text: str
+    pub x: f64
+    pub y: f64
+    pub z: f64
+    pub scale: f64
+    pub size: f64
+    pub rot_x: f64
+    pub rot_y: f64
+    pub opacity: f64
+    pub color: str
+    pub roughness: f64
+    pub metalness: f64
+    pub transmission: f64
+    pub clearcoat: f64 = 0.0
+    pub source_ms: u64
+    pub src: str
+    pub sx: f64
+    pub sy: f64
+    pub sz: f64
+    pub emissive: f64
+    pub material: str
+    pub rot_z: f64 = 0.0
+    pub font: str = ""
+    pub weight: u64 = 700
+    pub tracking: f64 = 0.0
+    pub leading: f64 = 1.15
+    pub align: str = "center"
+    pub wrap: f64 = 0.0
+    pub stroke: str = ""
+    pub quat_x: f64 = 0.0
+    pub quat_y: f64 = 0.0
+    pub quat_z: f64 = 0.0
+    pub quat_w: f64 = 1.0
+    pub has_quat: bool = false
+    pub normal_map: str = ""
+    pub normal_scale: f64 = 1.0
+    pub grip_x: f64 = 0.0
+    pub grip_y: f64 = 0.0
+    pub grip_z: f64 = 0.0
+    pub grip: bool = false
+    pub blend: str = "normal"
+    pub adj_exposure: f64 = 1.0
+    pub adj_saturation: f64 = 1.0
+    pub adj_contrast: f64 = 1.0
+    pub adj_hue: f64 = 0.0
+    pub mask: str = "none"
+    pub mask_feather: f64 = 0.08
+    pub mask_invert: bool = false
+    pub key_color: str = ""
+    pub key_tolerance: f64 = 0.35
+    pub key_softness: f64 = 0.12
+    pub lane: u64 = 0
+}
+
+@derive(std.Json)
+pub struct DrawList {
+    pub name: str
+    pub width: u64
+    pub height: u64
+    pub fps: u64
+    pub frames: u64
+    pub frame: u64
+    pub variant: u64
+    pub variants: u64
+    pub headline: str
+    pub offer: str
+    pub background: str
+    pub caption: str
+    pub active_word: str
+    pub source_ms: u64
+    pub objects: Vec<DrawObj>
+    pub score: u64 = 0
+    pub won: bool = false
+    pub cam_x: f64 = 0.0
+    pub cam_y: f64 = 0.0
+    pub cam_z: f64 = 7.0
+    pub look_x: f64 = 0.0
+    pub look_y: f64 = 0.0
+    pub look_z: f64 = 0.0
+    pub fov: f64 = 40.0
+    pub lights: Vec<DrawLight> = []
+    pub fog: f64 = 0.0
+    pub fog_color: str = ""
+    pub shutter: f64 = 0.0
+    pub bloom: f64 = 0.0
+    pub grain: f64 = 0.0
+    pub denoise: f64 = 0.0
+    pub render_scale: f64 = 1.0
+    pub vignette: f64 = 0.0
+    pub chromatic: f64 = 0.0
+    pub exposure: f64 = 1.0
+    pub quality: str = "high"
+    pub env: f64 = 0.55
+    pub lens: f64 = 0.0
+    pub dof: f64 = 0.0
+    pub focus: f64 = 7.0
+    pub particles: Vec<bloodframe.particles.DrawParticle> = []
+    pub time: f64 = 0.0
+    pub probes: Vec<bloodframe.probes.DrawProbe> = []
+    pub camcorder: bool = false
+    pub ground: bool = true
+    pub contact_shadow: f64 = 0.0
+    pub env_mode: str = "room"
+    pub env_src: str = ""
+    pub ao: f64 = 0.0
+    pub tears: f64 = 0.0
+    pub lut_cube: str = ""
+    pub lut_intensity: f64 = 1.0
+    pub font: str = "sans"
+    pub fonts: Vec<FontDef> = []
+    pub caption_style: CaptionStyle = CaptionStyle {}
+    pub sky_top: str = ""
+    pub sky_horizon: str = ""
+    pub tonemap: str = "aces"
+    pub scatter_count: u64 = 0
+    pub scatter_kind: str = "cone"
+    pub scatter_color: str = ""
+    pub scatter_seed: u64 = 1
+    pub scatter_area: f64 = 14.0
+}
+
+@derive(std.Json, Copy)
+pub struct EditSegment {
+    pub from_ms: u64
+    pub to_ms: u64
+    pub output_from_ms: u64
+}
+
+@derive(std.Json)
+pub struct EditList {
+    pub segments: Vec<EditSegment>
+    pub kept_ms: u64
+    pub removed_ms: u64
+    pub output_frames: u64
+    pub words_kept: u64
+    pub words_total: u64
+}
+
+@derive(std.Json, Copy)
+pub struct Segment {
+    pub variant: u64
+    pub from: u64
+    pub to: u64
+    pub hash: u64
+    pub reused: bool
+}
+
+@derive(std.Json)
+pub struct Plan {
+    pub variants: u64
+    pub frames_per_variant: u64
+    pub total_frames: u64
+    pub unique_frames: u64
+    pub segments: Vec<Segment>
+}
+
+pub fn variant_axes(scene: Scene) -> (u64, u64, u64) {
+    let h = if scene.headlines.len() > 0 { scene.headlines.len() } else { 1 }
+    let f = if scene.formats.len() > 0 { scene.formats.len() } else { 1 }
+    let o = if scene.offers.len() > 0 { scene.offers.len() } else { 1 }
+    (h, f, o)
+}
+
+pub fn variant_count(scene: Scene) -> u64 {
+    let (h, f, o) = variant_axes(scene)
+    h * f * o
+}
+
+// variant = ((headline * formats) + format) * offers + offer
+pub fn decode_variant(scene: Scene, variant: u64) -> (u64, u64, u64) {
+    let (_h, f, o) = variant_axes(scene)
+    let offer = variant % o
+    let format = (variant / o) % f
+    let headline = variant / (o * f)
+    (headline, format, offer)
+}
+
+pub fn write_out(text: str, mut out: [u8]) -> u64 {
+    let bytes = std.bytes.of_str(text)
+    let n = if bytes.len() < out.len() { bytes.len() } else { out.len() }
+    for i in 0..n {
+        out[i] = bytes[i]
+    }
+    bytes.len()
+}
+
+pub fn parse_scene(input: [u8]) -> Scene fails { std.json.Bad, std.Malformed } {
+    let text = std.text.from_utf8_slice(input)?
+    std.json.decode<Scene>(text)?
+}
+

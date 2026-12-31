@@ -19,6 +19,7 @@ Workspace {
         "pkg/math",
         "pkg/motion",
         "src",
+        "bframe",
         "tools",
     ]
 }

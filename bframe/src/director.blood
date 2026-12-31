@@ -1,0 +1,160 @@
+namespace bloodframe.director
+
+// Cinematic directors + Scene Compiler, native Blood port.
+// Brief -> Project IR (sequences/shots, stable IDs) -> compiled
+// scenes. Deterministic reference implementation, provider-agnostic:
+// an LLM director can replace beat planning behind the same IR.
+
+@derive(std.Json)
+pub struct Shot {
+    pub id: str = ""
+    pub kind: str = "hero"
+    pub headline: str = ""
+    pub duration_s: f64 = 3.0
+    pub camera: str = "push-in"
+    pub transition_in: str = "cut"
+    pub locked: bool = false
+}
+
+@derive(std.Json)
+pub struct Project {
+    pub schema: str = "bframe/project/1"
+    pub title: str = ""
+    pub product: str = ""
+    pub duration_s: f64 = 15.0
+    pub fps: u64 = 24
+    pub width: u64 = 1920
+    pub height: u64 = 1080
+    pub accent: str = "#e8b34b"
+    pub shots: Vec<Shot> = []
+}
+
+// Script+Shot+Art directors (reference): five commercial beats.
+pub fn direct(brief: str, product: str, duration_s: f64) -> Project {
+    let per = duration_s / 5.0
+    let shots: Vec<Shot> = []
+    shots.push(Shot { id: "shot-1-hook", kind: "hook", headline: brief.clone(), duration_s: per, camera: "push-in", transition_in: "cut", locked: false })
+    shots.push(Shot { id: "shot-2-reveal", kind: "reveal", headline: product.clone(), duration_s: per, camera: "orbit", transition_in: "dissolve", locked: false })
+    shots.push(Shot { id: "shot-3-detail", kind: "detail", headline: "Crafted in detail", duration_s: per, camera: "macro", transition_in: "cut", locked: false })
+    shots.push(Shot { id: "shot-4-lifestyle", kind: "lifestyle", headline: "Made for every day", duration_s: per, camera: "dolly", transition_in: "dissolve", locked: false })
+    shots.push(Shot { id: "shot-5-endcard", kind: "endcard", headline: product.clone(), duration_s: per, camera: "static", transition_in: "fade", locked: false })
+    Project {
+        title: "$product — $brief"
+        product: product.clone()
+        duration_s: duration_s
+        shots: shots
+    }
+}
+
+pub fn validate_project(p: Project) -> Vec<str> {
+    let errors: Vec<str> = []
+    if p.schema != "bframe/project/1" { errors.push("schema must be bframe/project/1") }
+    if p.duration_s < 3.0 { errors.push("duration_s must be >= 3") }
+    if p.shots.len() == 0 { errors.push("project needs at least one shot") }
+    let total: f64 = 0.0
+    for i in 0..p.shots.len() {
+        let s = p.shots[i]
+        if s.id.len() == 0 { errors.push("shot ${i} missing stable id") }
+        if s.duration_s < 0.5 { errors.push("shot ${s.id} duration_s must be >= 0.5") }
+        total = total + s.duration_s
+        for j in i + 1..p.shots.len() {
+            if p.shots[j].id == s.id { errors.push("duplicate shot id ${s.id}") }
+        }
+    }
+    if total > p.duration_s + 0.01 { errors.push("shots exceed project duration") }
+    errors
+}
+
+// Scene Compiler: one scene JSON per shot, grade defaults from the
+// Art Director (toned-down, artifact-safe), locked shots preserved
+// by caller contract.
+pub fn compile_shot(p: Project, shot: Shot) -> str {
+    let frames = (shot.duration_s * p.fps.to_f64()).to_u64()
+    let hero_color = p.accent
+    let hero_kind = if shot.kind == "detail" { "torus" } else { "sphere" }
+    let objects: Vec<bloodframe.scene.Obj> = [
+        bloodframe.scene.Obj {
+            kind: hero_kind, color: hero_color.clone(), x: 0.0, y: -0.1, z: 0.0,
+            scale: 1.05, roughness: 0.28, metalness: 0.65, spin: 0.6,
+        },
+        bloodframe.scene.Obj {
+            kind: "text", text: shot.headline.clone(), x: 0.0, y: -1.85, z: 0.0,
+            size: 0.34, color: "#f2f4f8",
+        },
+    ]
+    let scene = bloodframe.scene.Scene {
+        name: shot.id.clone()
+        width: p.width
+        height: p.height
+        fps: p.fps
+        frames: frames
+        background: "#101216"
+        sky_top: "#1d2433"
+        sky_horizon: "#101216"
+        tonemap: "agx"
+        bloom: 0.18
+        grain: 0.008
+        vignette: 0.4
+        exposure: 1.05
+        fog: 0.02
+        dof: 0.08
+        env: 0.55
+        ao: 0.55
+        bounce: 0.8
+        ground: true
+        objects: objects
+    }
+    std.json.encode(scene)
+}
+
+pub fn compile_project(p: Project) -> Vec<str> {
+    let scenes: Vec<str> = []
+    for i in 0..p.shots.len() {
+        scenes.push(compile_shot(p, p.shots[i].clone()))
+    }
+    scenes
+}
+
+// Objective evaluation of a compiled shot (technical findings only;
+// subjective suggestions stay approval-gated upstream).
+pub fn evaluate_shot(p: Project, shot: Shot) -> Vec<str> {
+    let findings: Vec<str> = []
+    let scene_text = compile_shot(p, shot.clone())
+    let scene_opt: Option<bloodframe.scene.Scene> = try std.json.decode<bloodframe.scene.Scene>(scene_text)
+    let .Some(scene) = scene_opt else {
+        findings.push("objective: compiled scene does not parse")
+        return findings
+    }
+    let mid = scene.frames / 2
+    let draw = bloodframe.eval.evaluate(scene, mid.to_f64(), 0)
+    if draw.objects.len() == 0 {
+        findings.push("objective: empty frame at mid-shot")
+    }
+    let hero_visible = false
+    for i in 0..draw.objects.len() {
+        if draw.objects[i].kind != "text" && draw.objects[i].opacity > 0.5 {
+            hero_visible = true
+        }
+    }
+    if !hero_visible {
+        findings.push("objective: no visible hero at mid-shot")
+    }
+    if shot.headline.len() > 42 {
+        findings.push("objective: headline longer than 42 chars risks overflow")
+    }
+    findings
+}
+
+test "direct compile evaluate round trip" {
+    let project = direct("Time, perfected", "Nova Watch", 15.0)
+    assert project.shots.len() == 5
+    assert validate_project(project).len() == 0
+    let scenes = compile_project(project)
+    assert scenes.len() == 5
+    let scene: Option<bloodframe.scene.Scene> = try std.json.decode<bloodframe.scene.Scene>(scenes[1])
+    assert scene is .Some(_)
+    let findings = evaluate_shot(project, project.shots[1].clone())
+    assert findings.len() == 0
+    let bad = Project { duration_s: 1.0, shots: [] }
+    assert validate_project(bad).len() >= 2
+}

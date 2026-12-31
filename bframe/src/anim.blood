@@ -1,0 +1,177 @@
+namespace bloodframe.anim
+
+// Animation primitives: spring entrances, easing, keyframe tracks.
+
+pub fn clamp01(v: f64) -> f64 {
+    if v < 0.0 { 0.0 } else if v > 1.0 { 1.0 } else { v }
+}
+
+// Springy entrance: 0 at t=0, overshoots a little, settles at 1.
+pub fn spring(t: f64) -> f64 {
+    if t <= 0.0 { return 0.0 }
+    1.0 - std.f64.exp(-6.0 * t) * std.f64.cos(10.0 * t)
+}
+
+pub fn ease_apply(name: str, t: f64) -> f64 {
+    let u = clamp01(t)
+    if name == "linear" { u }
+    else if name == "step" { if u >= 1.0 { 1.0 } else { 0.0 } }
+    else if name == "smooth" { u * u * (3.0 - 2.0 * u) }
+    else if name == "in" { u * u * u }
+    else if name == "out" { 1.0 - (1.0 - u) * (1.0 - u) * (1.0 - u) }
+    else if name == "spring" { spring(u * 1.2) }
+    else if u < 0.5 { 4.0 * u * u * u }
+    else { 1.0 - std.f64.pow(2.0 - 2.0 * u, 3.0) / 2.0 }
+}
+
+// Cubic bezier easing (CSS semantics): control points (x1,y1),(x2,y2),
+// endpoints (0,0),(1,1). Solve x(s)=t by bisection — deterministic,
+// fixed iteration count, no dependence on evaluation history.
+pub fn bezier_ease(x1: f64, y1: f64, x2: f64, y2: f64, t: f64) -> f64 {
+    let u = clamp01(t)
+    if u == 0.0 || u == 1.0 { return u }
+    let lo: f64 = 0.0
+    let hi: f64 = 1.0
+    let s: f64 = 0.5
+    for _ in 0..24 {
+        s = (lo + hi) / 2.0
+        let inv = 1.0 - s
+        let x = 3.0 * inv * inv * s * x1 + 3.0 * inv * s * s * x2 + s * s * s
+        if x < u { lo = s } else { hi = s }
+    }
+    let inv = 1.0 - s
+    3.0 * inv * inv * s * y1 + 3.0 * inv * s * s * y2 + s * s * s
+}
+
+priv fn key_prop(k: bloodframe.scene.Key, prop: u64) -> Option<f64> {
+    if prop == 0 { k.x }
+    else if prop == 1 { k.y }
+    else if prop == 2 { k.z }
+    else if prop == 3 { k.scale }
+    else if prop == 4 { k.opacity }
+    else if prop == 5 { k.rot_x }
+    else if prop == 6 { k.rot_y }
+    else { k.rot_z }
+}
+
+// Interpolated value of property `prop` at `frame`, or None if unkeyed.
+// Keys are authored in frame order (studio/MCP invariant); lookup is
+// binary search for the segment, then outward scan for the nearest
+// keys defining this property (dense keys: O(log n)).
+pub fn keyed(obj: bloodframe.scene.Obj, prop: u64, frame: f64) -> Option<f64> {
+    let n = obj.keys.len()
+    if n == 0 { return .None }
+    // First index with key.frame >= frame.
+    let lo = 0
+    let hi = n
+    while lo < hi {
+        let mid = (lo + hi) / 2
+        if obj.keys[mid].frame.to_f64() < frame { lo = mid + 1 } else { hi = mid }
+    }
+    // Next defining key at/after segment start.
+    let next_i = lo
+    let next_val: Option<f64> = .None
+    let next_frame: f64 = 0.0
+    while next_i < n {
+        let v = key_prop(obj.keys[next_i], prop)
+        if v != .None {
+            next_val = v
+            next_frame = obj.keys[next_i].frame.to_f64()
+            break
+        }
+        next_i += 1
+    }
+    // Previous defining key before segment start.
+    let prev_i = lo
+    let prev_val: Option<f64> = .None
+    let prev_frame: f64 = 0.0
+    let prev_ease: str = "inout"
+    let prev_bezier: Vec<f64> = []
+    while prev_i > 0 {
+        prev_i -= 1
+        let v = key_prop(obj.keys[prev_i], prop)
+        if v != .None {
+            prev_val = v
+            prev_frame = obj.keys[prev_i].frame.to_f64()
+            prev_ease = obj.keys[prev_i].ease.clone()
+            prev_bezier = obj.keys[prev_i].bezier.clone()
+            break
+        }
+    }
+    let .Some(nv) = next_val else { return prev_val }
+    let .Some(pv) = prev_val else { return .Some(nv) }
+    if next_frame == prev_frame { return .Some(nv) }
+    let t = (frame - prev_frame) / (next_frame - prev_frame)
+    let eased = if prev_ease == "bezier" && prev_bezier.len() >= 4 {
+        bezier_ease(prev_bezier[0], prev_bezier[1], prev_bezier[2], prev_bezier[3], t)
+    } else { ease_apply(prev_ease, t) }
+    .Some(pv + (nv - pv) * eased)
+}
+
+
+// Quaternion rotation: keys defining any rot axis form orientations;
+// slerp between them (shortest arc) with the starting key's easing.
+// Avoids Euler gimbal artifacts on multi-axis moves.
+priv fn euler_quat(rx: f64, ry: f64, rz: f64) -> (f64, f64, f64, f64) {
+    let cx = std.f64.cos(rx / 2.0)
+    let sx = std.f64.sin(rx / 2.0)
+    let cy = std.f64.cos(ry / 2.0)
+    let sy = std.f64.sin(ry / 2.0)
+    let cz = std.f64.cos(rz / 2.0)
+    let sz = std.f64.sin(rz / 2.0)
+    (
+        sx * cy * cz + cx * sy * sz,
+        cx * sy * cz - sx * cy * sz,
+        cx * cy * sz + sx * sy * cz,
+        cx * cy * cz - sx * sy * sz,
+    )
+}
+
+pub fn quat_at(obj: bloodframe.scene.Obj, frame: f64) -> (f64, f64, f64, f64, bool) {
+    let prev_frame: f64 = 0.0
+    let prev_q: (f64, f64, f64, f64) = (0.0, 0.0, 0.0, 1.0)
+    let have_prev = false
+    let prev_ease: str = "inout"
+    let prev_bezier: Vec<f64> = []
+    for i in 0..obj.keys.len() {
+        let k = obj.keys[i]
+        if k.rot_x == .None && k.rot_y == .None && k.rot_z == .None { continue }
+        let q = euler_quat(k.rot_x ?? 0.0, k.rot_y ?? 0.0, k.rot_z ?? 0.0)
+        if frame <= k.frame.to_f64() {
+            if !have_prev { return (q.0, q.1, q.2, q.3, true) }
+            if k.frame.to_f64() == prev_frame { return (q.0, q.1, q.2, q.3, true) }
+            let t = (frame - prev_frame) / (k.frame.to_f64() - prev_frame)
+            let eased = if prev_ease == "bezier" && prev_bezier.len() >= 4 {
+                bezier_ease(prev_bezier[0], prev_bezier[1], prev_bezier[2], prev_bezier[3], t)
+            } else { ease_apply(prev_ease, t) }
+            let dot = prev_q.0 * q.0 + prev_q.1 * q.1 + prev_q.2 * q.2 + prev_q.3 * q.3
+            let sign = if dot < 0.0 { -1.0 } else { 1.0 }
+            let d = if dot < 0.0 { -dot } else { dot }
+            if d > 0.9995 {
+                let x = prev_q.0 + (sign * q.0 - prev_q.0) * eased
+                let y = prev_q.1 + (sign * q.1 - prev_q.1) * eased
+                let z = prev_q.2 + (sign * q.2 - prev_q.2) * eased
+                let w = prev_q.3 + (sign * q.3 - prev_q.3) * eased
+                let len = std.f64.sqrt(x * x + y * y + z * z + w * w)
+                return (x / len, y / len, z / len, w / len, true)
+            }
+            let theta = std.f64.acos(d)
+            let sin_theta = std.f64.sin(theta)
+            let a = std.f64.sin((1.0 - eased) * theta) / sin_theta
+            let b = sign * std.f64.sin(eased * theta) / sin_theta
+            return (
+                a * prev_q.0 + b * q.0,
+                a * prev_q.1 + b * q.1,
+                a * prev_q.2 + b * q.2,
+                a * prev_q.3 + b * q.3,
+                true,
+            )
+        }
+        prev_frame = k.frame.to_f64()
+        prev_q = q
+        have_prev = true
+        prev_ease = k.ease.clone()
+        prev_bezier = k.bezier.clone()
+    }
+    (prev_q.0, prev_q.1, prev_q.2, prev_q.3, have_prev)
+}

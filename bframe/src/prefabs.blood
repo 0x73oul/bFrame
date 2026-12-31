@@ -1,0 +1,162 @@
+namespace bloodframe.prefabs
+
+// Set & character prefabs: one scene object expands into primitives in
+// the kernel, so hosts stay dumb. Kinds: "train" (carriage with lit
+// windows and sliding doors), "bench", "lamp" (tube light fixture),
+// "door" (sliding pair, opens after delay), "figure" (articulated
+// walking person: legs/arms swing, body bob, head).
+
+priv fn part(base: bloodframe.scene.DrawObj, kind: str, dx: f64, dy: f64, dz: f64,
+              sx: f64, sy: f64, sz: f64, color: str, material: str,
+              emissive: f64, rot_x: f64) -> bloodframe.scene.DrawObj {
+    // Rotate the part offset by the prefab's yaw (Three.js Y rotation:
+    // x' = dx*cos + dz*sin, z' = -dx*sin + dz*cos) so a turned prefab
+    // rotates as one coherent group, not parts spinning in place.
+    let c = std.f64.cos(base.rot_y)
+    let s = std.f64.sin(base.rot_y)
+    bloodframe.scene.DrawObj {
+        kind: kind.clone(),
+        text: "",
+        x: base.x + (dx * c + dz * s) * base.scale,
+        y: base.y + dy * base.scale,
+        z: base.z + (-dx * s + dz * c) * base.scale,
+        scale: base.scale,
+        size: base.size,
+        rot_x: rot_x,
+        rot_y: base.rot_y,
+        opacity: base.opacity,
+        color: color.clone(),
+        roughness: base.roughness,
+        metalness: base.metalness,
+        transmission: 0.0,
+        source_ms: base.source_ms,
+        src: "",
+        sx: sx,
+        sy: sy,
+        sz: sz,
+        emissive: emissive,
+        material: material.clone(),
+    }
+}
+
+pub fn is_prefab(kind: str) -> bool {
+    kind == "train" || kind == "bench" || kind == "lamp" ||
+    kind == "door" || kind == "figure"
+}
+
+// Two-bone IK in the YZ plane: segment cylinders between joints.
+// bend: +1 knee/elbow forward, -1 backward.
+priv fn limb(move out: Vec<bloodframe.scene.DrawObj>, base: bloodframe.scene.DrawObj,
+              x: f64, hy: f64, hz: f64, ty: f64, tz: f64,
+              l1: f64, l2: f64, thick: f64, color: str, bend: f64)
+    -> Vec<bloodframe.scene.DrawObj> {
+    let dy = ty - hy
+    let dz = tz - hz
+    let dist = std.f64.sqrt(dy * dy + dz * dz)
+    let reach = if dist > (l1 + l2) * 0.999 { (l1 + l2) * 0.999 } else { dist }
+    let a = (l1 * l1 - l2 * l2 + reach * reach) / (2.0 * reach)
+    let h = std.f64.sqrt(std.f64.max(l1 * l1 - a * a, 0.0))
+    let uy = dy / dist
+    let uz = dz / dist
+    let ky = hy + uy * a - bend * uz * h
+    let kz = hz + uz * a + bend * uy * h
+    let seg1_y = (hy + ky) / 2.0
+    let seg1_z = (hz + kz) / 2.0
+    let rot1 = std.f64.atan2(kz - hz, -(ky - hy))
+    out.push(move part(base, "cylinder", x, seg1_y, seg1_z, thick, l1, thick, color, "", 0.0, rot1))
+    let seg2_y = (ky + ty) / 2.0
+    let seg2_z = (kz + tz) / 2.0
+    let rot2 = std.f64.atan2(tz - kz, -(ty - ky))
+    out.push(move part(base, "cylinder", x, seg2_y, seg2_z, thick * 0.85, l2, thick * 0.85, color, "", 0.0, rot2))
+    out
+}
+
+pub fn expand(base: bloodframe.scene.DrawObj, kind: str, t: f64,
+              local: f64) -> Vec<bloodframe.scene.DrawObj> {
+    let out: Vec<bloodframe.scene.DrawObj> = []
+    if kind == "train" {
+        // Carriage body, roof, skirt, lit windows, doors, stripe.
+        out.push(move part(base, "box", 0.0, 0.0, 0.0, 1.1, 1.5, 4.6, base.color, "rust", 0.0, 0.0))
+        out.push(move part(base, "box", 0.0, 0.82, 0.0, 1.0, 0.16, 4.4, "#2c2f33", "rust", 0.0, 0.0))
+        out.push(move part(base, "box", 0.0, -0.85, 0.0, 1.05, 0.3, 4.5, "#1c1e20", "concrete", 0.0, 0.0))
+        out.push(move part(base, "box", -0.78, -0.25, 0.0, 0.03, 0.18, 4.6, "#c8a13a", "", 0.25, 0.0))
+        let open = bloodframe.anim.clamp01((local - 1.0) / 1.2)
+        for i in 0..5 {
+            let z = -1.8 + i.to_f64() * 0.9
+            out.push(move part(base, "box", -0.78, 0.32, z, 0.03, 0.55, 0.62, "#ffd9a0", "", 1.05, 0.0))
+        }
+        out.push(move part(base, "box", -0.79, -0.05, -0.28 - open * 0.42, 0.04, 1.25, 0.5, "#3a3f45", "rust", 0.0, 0.0))
+        out.push(move part(base, "box", -0.79, -0.05, 0.28 + open * 0.42, 0.04, 1.25, 0.5, "#3a3f45", "rust", 0.0, 0.0))
+        out.push(move part(base, "box", -0.8, 0.32, -0.28 - open * 0.42, 0.03, 0.5, 0.34, "#ffd9a0", "", 0.9, 0.0))
+        out.push(move part(base, "box", -0.8, 0.32, 0.28 + open * 0.42, 0.03, 0.5, 0.34, "#ffd9a0", "", 0.9, 0.0))
+    } else if kind == "bench" {
+        out.push(move part(base, "box", 0.0, 0.0, 0.0, 1.5, 0.09, 0.42, base.color, "peel", 0.0, 0.0))
+        out.push(move part(base, "box", 0.0, 0.32, -0.2, 1.5, 0.4, 0.07, base.color, "peel", 0.0, -0.18))
+        out.push(move part(base, "box", -0.62, -0.28, 0.0, 0.09, 0.5, 0.38, "#4a4f55", "rust", 0.0, 0.0))
+        out.push(move part(base, "box", 0.62, -0.28, 0.0, 0.09, 0.5, 0.38, "#2c2f33", "rust", 0.0, 0.0))
+    } else if kind == "lamp" {
+        out.push(move part(base, "box", 0.0, 0.09, 0.0, 1.15, 0.07, 0.3, "#2c2f33", "rust", 0.0, 0.0))
+        out.push(move part(base, "box", 0.0, 0.0, 0.0, 1.05, 0.06, 0.16, base.color, "", 2.4, 0.0))
+    } else if kind == "door" {
+        let open = bloodframe.anim.clamp01(local / 1.2)
+        out.push(move part(base, "box", -0.32 - open * 0.5, 0.0, 0.0, 0.62, 1.5, 0.08, base.color, "rust", 0.0, 0.0))
+        out.push(move part(base, "box", 0.32 + open * 0.5, 0.0, 0.0, 0.62, 1.5, 0.08, base.color, "rust", 0.0, 0.0))
+        out.push(move part(base, "box", -0.32 - open * 0.5, 0.35, 0.05, 0.4, 0.55, 0.03, "#ffe9b8", "", 1.1, 0.0))
+        out.push(move part(base, "box", 0.32 + open * 0.5, 0.35, 0.05, 0.4, 0.55, 0.03, "#ffe9b8", "", 1.1, 0.0))
+    } else if kind == "figure" {
+        // Walking figure with two-bone IK legs/arms, cloth sway.
+        // Foot targets follow the walk cycle (stride + lift); knees
+        // solve analytically. Right arm grips when base.grip.
+        let phase = t * 5.2
+        let bob = std.f64.abs(std.f64.sin(phase)) * 0.05
+        let coat = base.color
+        out.push(move part(base, "box", 0.0, 0.58 + bob, 0.0, 0.3, 0.55, 0.18, coat, "", 0.0, 0.06))
+        out.push(move part(base, "sphere", 0.0, 1.0 + bob, 0.0, 0.13, 0.16, 0.13, "#8a6a52", "", 0.0, 0.0))
+        out.push(move part(base, "sphere", 0.0, 1.07 + bob, -0.02, 0.135, 0.12, 0.135, "#1a1512", "", 0.0, 0.0))
+        out.push(move part(base, "box", 0.0, 0.82 + bob, 0.0, 0.4, 0.14, 0.2, coat, "", 0.0, 0.0))
+        // Coat skirt: three cloth panels with lagged sway.
+        for i in 0..3 {
+            let lag = phase - 0.55 - i.to_f64() * 0.35
+            let sway = std.f64.sin(lag) * (0.1 + i.to_f64() * 0.07)
+            out.push(move part(base, "box", (i.to_f64() - 1.0) * 0.13,
+                0.24 + bob - i.to_f64() * 0.02, -0.1 - i.to_f64() * 0.015,
+                0.13, 0.34, 0.03, coat, "", 0.0, 0.16 + sway))
+        }
+        // Scarf: chain of segments trailing with phase lag.
+        for i in 0..4 {
+            let lag = phase - 0.8 - i.to_f64() * 0.45
+            out.push(move part(base, "box", 0.05,
+                0.88 + bob - i.to_f64() * 0.07,
+                -0.14 - i.to_f64() * 0.09 + std.f64.sin(lag) * 0.03,
+                0.09, 0.1, 0.1, "#c8a13a", "", 0.0, 0.5 + std.f64.sin(lag) * 0.25))
+        }
+        // Legs: foot targets stride/lift, IK knees forward.
+        for side in 0..2 {
+            let ph = phase + side.to_f64() * 3.14159
+            let foot_z = std.f64.sin(ph) * 0.34
+            let foot_y = -0.52 + std.f64.max(std.f64.cos(ph), 0.0) * 0.16
+            let x = if side == 0 { -0.11 } else { 0.11 }
+            out = limb(move out, base, x, 0.3 + bob, 0.0, foot_y, foot_z,
+                0.42, 0.42, 0.075, "#26262b", 1.0)
+        }
+        // Left arm counter-swings via IK hand target.
+        let hand_z = std.f64.sin(phase + 3.14159) * 0.26
+        out = limb(move out, base, -0.26, 0.78 + bob, 0.0, 0.3 + bob, hand_z,
+            0.3, 0.28, 0.06, coat, -1.0)
+        out.push(move part(base, "sphere", -0.26, 0.3 + bob, hand_z, 0.055, 0.07, 0.055, "#8a6a52", "", 0.0, 0.0))
+        // Right arm: grip target (world offset in figure space) or swing.
+        if base.grip {
+            let gy = (base.grip_y - base.y) / base.scale
+            let gz = (base.grip_z - base.z) / base.scale
+            out = limb(move out, base, 0.26, 0.78 + bob, 0.0, gy, gz,
+                0.3, 0.28, 0.06, coat, -1.0)
+            out.push(move part(base, "sphere", 0.26, gy, gz, 0.055, 0.07, 0.055, "#8a6a52", "", 0.0, 0.0))
+        } else {
+            let hz2 = std.f64.sin(phase) * 0.26
+            out = limb(move out, base, 0.26, 0.78 + bob, 0.0, 0.3 + bob, hz2,
+                0.3, 0.28, 0.06, coat, -1.0)
+            out.push(move part(base, "sphere", 0.26, 0.3 + bob, hz2, 0.055, 0.07, 0.055, "#8a6a52", "", 0.0, 0.0))
+        }
+    }
+    out
+}
