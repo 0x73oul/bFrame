@@ -36,7 +36,8 @@ No film args renders the default still:
 Examples:
   ./scripts/bframe demo bframe_nova
   ./scripts/bframe demo bframe_nova --still nova.png --at f180
-  ./scripts/bframe demo bframe_nova -o nova.mp4
+  ./scripts/bframe demo bframe_nova --preview -o nova.mp4   fast/cool preview
+  ./scripts/bframe demo bframe_nova -o nova.mp4             final 1080p60 (slow)
   ./scripts/bframe demo celadon --params
 USAGE
         exit 0
@@ -56,6 +57,21 @@ USAGE
         bframe_nova) set -- --still bframe_nova.png --at f180 ;;
       esac
       echo "bframe demo: rendering $film -> $2 (frame ${4#f}; pass --help for options)"
+    fi
+    # --preview: fast, cool render (final quality is 1080p60 spp=48, ~1.6s/frame).
+    preview=0
+    film_args=()
+    for arg in "$@"; do
+      if [[ "$arg" == --preview ]]; then preview=1; else film_args+=("$arg"); fi
+    done
+    if [[ $preview == 1 && "$film" == bframe_nova ]]; then
+      set -- ${film_args[@]+"${film_args[@]}"} \
+        --set spp=8 --set bounces=3 --set denoise=1 --size 960x540 --fps 30
+      echo "bframe demo: preview quality (960x540@30, spp=8) — drop --preview for final"
+    elif [[ $preview == 1 ]]; then
+      # Engine films have no spp dial; size/fps still cut the cost.
+      set -- ${film_args[@]+"${film_args[@]}"} --size 960x540 --fps 30
+      echo "bframe demo: preview size (960x540@30) — drop --preview for final"
     fi
     "$ROOT/scripts/bloodshot" build "$film"
     exec "$ROOT/target/$film" "$@"

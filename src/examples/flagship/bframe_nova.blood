@@ -15,9 +15,35 @@ priv fn hero() -> bloodshot.Mesh3D {
     ], 144)
 }
 
+// Render quality dials: defaults are final-render quality (slow).
+// Preview fast: --set spp=8 --set bounces=3 --set denoise=1 --size 960x540 --fps 30
+@derive(Copy)
+priv struct Settings {
+    spp: u32
+    bounces: u32
+    denoise: u32
+}
+
+priv fn controls(mut params: bloodshot.FilmParams) -> Settings fails { bloodshot.Error } {
+    let spp = params.integer(bloodshot.IntParam {
+        name: "spp", domain: .Look, initial: 48, min: 1, max: 512
+        help: "Path-trace samples per pixel (preview: 8, final: 48)"
+    })?
+    let bounces = params.integer(bloodshot.IntParam {
+        name: "bounces", domain: .Look, initial: 5, min: 1, max: 16
+        help: "Light bounces (preview: 3, final: 5)"
+    })?
+    let denoise = params.integer(bloodshot.IntParam {
+        name: "denoise", domain: .Look, initial: 3, min: 0, max: 8
+        help: "Denoise passes (preview: 1, final: 3)"
+    })?
+    Settings { spp: spp.to_u32(), bounces: bounces.to_u32(), denoise: denoise.to_u32() }
+}
+
 @derive(Copy)
 pub struct Film {
     pub headline_w: f32
+    priv settings: Settings
     priv hero_id: bloodshot.MeshId
     priv ring_id: bloodshot.MeshId
     priv sweep_id: bloodshot.MeshId
@@ -49,8 +75,8 @@ priv fn expose(r: Film, mut s: bloodshot.Scene3D, shot: u64, local: f32, shutter
         let open = camera(shot, local)
         let close = camera(shot, local + shutter_s)
         s.begin_shutter(open, close, bloodshot.Trace3D {
-            spp: 48u32, bounces: 5u32, sample_key: .Some(191u64)
-            denoise_passes: 3u32, coverage_filter: 0.62
+            spp: r.settings.spp, bounces: r.settings.bounces, sample_key: .Some(191u64)
+            denoise_passes: r.settings.denoise, coverage_filter: 0.62
             environment: vec3(0.03, 0.036, 0.045), exposure: 1.12
         })
         s.instance(r.hero_id, bloodshot.Transform3D {}, bloodshot.Material3D {
@@ -85,7 +111,7 @@ impl bloodshot.Painter for Film {
     }
 }
 
-priv fn build_scene(path: Option<str>) -> bloodshot.Scene<Film> needs { std.sys.Fs, bloodshot.TextHost } fails { bloodshot.Error } {
+priv fn build_scene(path: Option<str>, settings: Settings) -> bloodshot.Scene<Film> needs { std.sys.Fs, bloodshot.TextHost } fails { bloodshot.Error } {
     let g = bloodshot.Geometry3D {}
     let seq = bloodshot.Seq.new()
     seq.seek(0 * SHOT_NS)
@@ -114,6 +140,7 @@ priv fn build_scene(path: Option<str>) -> bloodshot.Scene<Film> needs { std.sys.
     }
     let rig = Film {
         headline_w: bloodshot.exact_advance("Nova Watch", 34.0, ui.FACE_SEMIBOLD)
+        settings: settings
         hero_id: g.add(hero())
         ring_id: g.add(bloodshot.Mesh3D.ring(0.58, 0.64, 0.035, 0.006, 144))
         sweep_id: g.add(bloodshot.Mesh3D.cyclorama(30.0, 10.0, -8.0, 3.6, 12.0))
@@ -134,16 +161,17 @@ pub fn run(args: Vec<str>) -> u8 needs {
 } {
     let params = try { bloodshot.FilmParams.parse(args)? } catch { u => return cli.report(u) }
     try {
+        let settings = controls(mut params)?
         params.apply_cli_overrides()?
         let .Some(opts) = params.finish()? else { return 0u8 }
         if !opts.uses_audio() {
-            return bloodshot.run_scene_cli(build_scene(.None)?, opts)
+            return bloodshot.run_scene_cli(build_scene(.None, settings)?, opts)
         }
         let tmp_dir = std.sys.temp_dir()
         let (pid, nonce) = std.sys.Fs.temp_seed("bframe_nova")
         let wav = std.path.join_in(std.path.host_flavor(), tmp_dir, "bframe-bframe_nova-${pid}-${nonce}.wav")
         defer { std.sys.Fs.remove(wav) ?? () }
-        bloodshot.run_scene_cli(build_scene(.Some(wav.clone()))?, opts)
+        bloodshot.run_scene_cli(build_scene(.Some(wav.clone()), settings)?, opts)
     } catch {
         e => { std.sys.Stdio.eprintln("bFrame film: ${e.detail}"); 1u8 }
     }
