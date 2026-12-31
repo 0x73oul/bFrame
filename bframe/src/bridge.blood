@@ -113,7 +113,7 @@ pub fn generate_film(p: bloodframe.director.Project, film_name: str) -> str {
     out.push("        auto_glide: true, audio: clips\n    }\n}\n\n")
     out.push("pub fn run(args: Vec<str>) -> u8 needs {\n    std.sys.Fs, std.sys.Process, std.sys.Env, std.sys.Stdio, std.sys.Clock,\n    ui.WindowHost, bloodshot.Host, bloodshot.TextHost\n} {\n")
     out.push("    let params = try { bloodshot.FilmParams.parse(args)? } catch { u => return cli.report(u) }\n")
-    out.push("    try {\n        let settings = controls(mut params)?\n        params.apply_cli_overrides()?\n")
+    out.push("    try {\n        params.apply_cli_overrides()?\n        let settings = controls(mut params)?\n")
     out.push("        let .Some(opts) = params.finish()? else { return 0u8 }\n")
     out.push("        if !opts.uses_audio() {\n            return bloodshot.run_scene_cli(build_scene(.None, settings)?, opts)\n        }\n")
     out.push("        let tmp_dir = std.sys.temp_dir()\n")

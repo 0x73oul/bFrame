@@ -161,8 +161,8 @@ pub fn run(args: Vec<str>) -> u8 needs {
 } {
     let params = try { bloodshot.FilmParams.parse(args)? } catch { u => return cli.report(u) }
     try {
-        let settings = controls(mut params)?
         params.apply_cli_overrides()?
+        let settings = controls(mut params)?
         let .Some(opts) = params.finish()? else { return 0u8 }
         if !opts.uses_audio() {
             return bloodshot.run_scene_cli(build_scene(.None, settings)?, opts)
