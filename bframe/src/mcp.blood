@@ -47,21 +47,23 @@ fn extract_id(text: str) -> str {
 }
 
 fn json_escape(s: str) -> str {
-    let out = ""
+    let bytes: Vec<u8> = []
     let b = std.bytes.of_str(s)
     for i in 0..b.len() {
-        if b[i] == 34 { out.push("\\\"") }
-        else if b[i] == 92 { out.push("\\\\") }
-        else if b[i] == 10 { out.push("\\n") }
-        else { out.push(s[i..i + 1]) }
+        if b[i] == 34 { bytes.push(92); bytes.push(34) }
+        else if b[i] == 92 { bytes.push(92); bytes.push(92) }
+        else if b[i] == 10 { bytes.push(92); bytes.push(110) }
+        else { bytes.push(b[i]) }
     }
-    out
+    let text: Option<str> = try std.text.from_utf8_slice(bytes[..])
+    if text is .Some(t) { t } else { s.clone() }
 }
 
 pub fn tools_list() -> str {
     let out = "{\"tools\":["
     out.push("{\"name\":\"bframe_direct\",\"description\":\"Direct a commercial project from a brief\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"brief\":{\"type\":\"string\"},\"product\":{\"type\":\"string\"}},\"required\":[\"brief\",\"product\"]}},")
     out.push("{\"name\":\"bframe_compile\",\"description\":\"Compile a directed project to scene JSON per shot\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"brief\":{\"type\":\"string\"},\"product\":{\"type\":\"string\"}},\"required\":[\"brief\",\"product\"]}},")
+    out.push("{\"name\":\"bframe_bridge\",\"description\":\"Generate Bloodshot film code from a brief (path-traced hero)\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"brief\":{\"type\":\"string\"},\"product\":{\"type\":\"string\"}},\"required\":[\"brief\",\"product\"]}},")
     out.push("{\"name\":\"bframe_evaluate\",\"description\":\"Objective evaluation findings for a directed project\",\"inputSchema\":{\"type\":\"object\",\"properties\":{\"brief\":{\"type\":\"string\"},\"product\":{\"type\":\"string\"}},\"required\":[\"brief\",\"product\"]}}")
     out.push("]}")
     out
@@ -91,6 +93,8 @@ pub fn handle_line(line: str) -> str {
                 joined.push(scenes[i])
             }
             joined
+        } else if tool == "bframe_bridge" {
+            bloodframe.bridge.generate_film(project, "bframe_film")
         } else if tool == "bframe_evaluate" {
             let out = ""
             for i in 0..project.shots.len() {

@@ -14,7 +14,31 @@ pub fn main() -> u8 {
             }
             return 1
         }
-        let _ = try std.sys.Stdio.write_out("usage: bframe --bridge \"brief\" \"Product\" out.blood\n")
+        if args.len() >= 1 && args[0] == "--mcp" {
+            let input_opt: Option<std.bytes.Bytes> = try std.sys.Stdio.read_all_bytes(16777216)
+            let input: Vec<u8> = []
+            if input_opt is .Some(input_bytes) {
+                for bi in 0..input_bytes.len() { input.push(input_bytes.byte(bi)) }
+            }
+            let text_opt: Option<str> = try std.text.from_utf8_slice(input[..])
+            if text_opt is .Some(text) {
+                let start: u64 = 0
+                let bytes = std.bytes.of_str(text)
+                for i in 0..bytes.len() {
+                    if bytes[i] == 10 {
+                        if i > start {
+                            let response = bloodframe.mcp.handle_line(text[start..i])
+                            if response.len() > 0 {
+                                let _ = try std.sys.Stdio.write_out("$response\n")
+                            }
+                        }
+                        start = i + 1
+                    }
+                }
+            }
+            return 0
+        }
+        let _ = try std.sys.Stdio.write_out("usage: bframe --bridge \"brief\" \"Product\" out.blood | --mcp\n")
         0
     }
 }
