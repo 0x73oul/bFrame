@@ -63,7 +63,34 @@ locally instead of GitHub Sync fork), `--no-pull`, `--quick`, `--full`
   `--bridge "brief" "Product" out.blood`,
   `--variants "brief" "Product" outdir/`, `--mcp`
 
-## Status (2026-12-31)
+## Real models, environments, prompt-to-scene (2027-01-01)
+
+- **Asset library** (`./scripts/bframe assets`): 8 CC0 Quaternius
+  animated animals (horse, cat, dog/husky, fox, stag, wolf, deer,
+  cow) + Poly Haven CC0 HDRI sky. Binaries gitignored, fetched by
+  script; catalog in `bframe/src/assets.blood`.
+- **Engine glTF skinning**: `src/geometry/io/gltf3d_pose.blood`
+  parses skins/animations, samples clips (Idle/Walk/Gallop/Eating/
+  Jump), CPU-skins poses; films bake 12 poses. Bind-pose loading no
+  longer rejects skinned nodes.
+- **Studio**: HyperFrames-style layout on official `ui.kit`
+  (buttons, sliders, switch, segmented controls, tabs), live
+  preview viewport (real model mesh, flat-shaded, orbiting),
+  storyboard cards + render-stills, timeline drag-trim/drag-reorder,
+  camera keyframe diamonds (angle/distance), Script tab, model +
+  clip pickers, accent color drives hero lighting.
+- **Prompt-to-scene**: describe a scene ("a cat rides a horse into
+  the sea, storm, 20 seconds", "a stag in a forest at sunset"),
+  deterministic keyword parser (`scene_prompt.blood`) directs a
+  5-shot scene film: hero + optional rider, sea/storm/night/sunset/
+  forest/snow/desert environments, clip, duration. Studio field +
+  layer CLI `--scene "prompt" out.blood`.
+- Directed films: HDRI daylight dome + extracted sun, fog, per-kind
+  camera language, transition visuals, Sound Director cues
+  mastered -14 LUFS, variant render queue + contact sheets,
+  MCP preview/render tools (7 total).
+
+## Status (2027-01-01)
 
 - Fork base: anomalyco/bloodshot dev @ c524d08; upstream HEAD
   c242078 same day (refactors, no API break expected)
@@ -87,7 +114,7 @@ locally instead of GitHub Sync fork), `--no-pull`, `--quick`, `--full`
 
 ## Roadmap
 
-1. Studio: brief input, project open/save, storyboard thumbnails
-2. Patch proposals: structured shot edits with staleness checks
-3. MCP preview/evaluate against engine renders
-4. Variants: render queue + contact sheets per matrix cell
+1. Rendered stills inside storyboard cards (PNG decode + upload)
+2. Texture maps in the pose path; smooth pose interpolation
+3. More environments/models; LLM directors behind the same IR
+4. Locked-shot preservation in evaluation loop
