@@ -40,7 +40,7 @@ pub struct Film {
     // horse_n == 0 means the file was missing: procedural fallback.
     priv horse_n: u64
     priv horse_poses: u64
-    priv horse_mesh: [bloodshot.MeshId; 96]
+    priv horse_mesh: [bloodshot.MeshId; 192]
     priv horse_mat: [bloodshot.Material3D; 8]
     priv cat_n: u64
     priv cat_poses: u64
@@ -238,9 +238,9 @@ impl bloodshot.Painter for Film {
     }
 }
 
-priv fn part_meshes96(parts: [bloodshot.GlbInstance3D], blank: bloodshot.MeshId) -> [bloodshot.MeshId; 96] {
-    let out: [bloodshot.MeshId; 96] = [blank; 96]
-    for i in 0..parts.len() { if i < 96 { out[i] = parts[i].part.mesh } }
+priv fn part_meshes192(parts: [bloodshot.GlbInstance3D], blank: bloodshot.MeshId) -> [bloodshot.MeshId; 192] {
+    let out: [bloodshot.MeshId; 192] = [blank; 192]
+    for i in 0..parts.len() { if i < 192 { out[i] = parts[i].part.mesh } }
     out
 }
 priv fn part_meshes48(parts: [bloodshot.GlbInstance3D], blank: bloodshot.MeshId) -> [bloodshot.MeshId; 48] {
@@ -325,10 +325,10 @@ priv fn build_scene(path: Option<str>, settings: Settings) -> bloodshot.Scene<Fi
     let horse_baked: Vec<bloodshot.GlbInstance3D> = []
     let horse_poses = 0u64
     if horse_dur > 0.0 {
-        for k in 0..12 {
+        for k in 0..24 {
             let parts = try {
                 bloodshot.load_gltf_pose_file(mut g, "assets/models/horse.glb", "Gallop",
-                    horse_dur * k.to_f32() / 12.0)?
+                    horse_dur * k.to_f32() / 24.0)?
             } catch { _ => [] }
             if parts.len() == 0 { break }
             for part in parts { horse_baked.push(part.clone()) }
@@ -369,7 +369,7 @@ priv fn build_scene(path: Option<str>, settings: Settings) -> bloodshot.Scene<Fi
         horse_n: if horse_poses > 0 && horse_parts.len() / horse_poses > 8 { 8 }
             else if horse_poses > 0 { horse_parts.len() / horse_poses } else { 0 }
         horse_poses: horse_poses
-        horse_mesh: part_meshes96(horse_parts.view_of(), blank_mesh)
+        horse_mesh: part_meshes192(horse_parts.view_of(), blank_mesh)
         horse_mat: part_mats(horse_parts.view_of())
         cat_n: if cat_poses > 0 && cat_parts.len() / cat_poses > 8 { 8 }
             else if cat_poses > 0 { cat_parts.len() / cat_poses } else { 0 }
