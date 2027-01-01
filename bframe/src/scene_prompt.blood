@@ -13,6 +13,8 @@ pub struct SceneSpec {
     pub night: bool = false
     pub sunset: bool = false
     pub forest: bool = false
+    pub snow: bool = false
+    pub desert: bool = false
     pub duration_s: f64 = 20.0
     pub title: str = ""
 }
@@ -79,6 +81,12 @@ pub fn parse(prompt: str) -> SceneSpec {
     }
     if has(prompt, "forest") || has(prompt, "trees") || has(prompt, "woods") {
         spec.forest = true
+    }
+    if has(prompt, "snow") || has(prompt, "winter") || has(prompt, "frozen") {
+        spec.snow = true
+    }
+    if has(prompt, "desert") || has(prompt, "sand") || has(prompt, "dunes") {
+        spec.desert = true
     }
     if has(prompt, "night") || has(prompt, "moon") || has(prompt, "dark") {
         spec.night = true

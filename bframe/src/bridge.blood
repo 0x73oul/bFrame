@@ -602,6 +602,8 @@ pub fn generate_scene(prompt: str, film_name: str) -> str {
     let out = replace_all(out, "__SEA__", if spec.sea { "1.0" } else { "0.0" })
     let out = replace_all(out, "__SUNSET__", if spec.sunset { "1.0" } else { "0.0" })
     let out = replace_all(out, "__FOREST__", if spec.forest { "1.0" } else { "0.0" })
+    let out = replace_all(out, "__SNOW__", if spec.snow { "1.0" } else { "0.0" })
+    let out = replace_all(out, "__DESERT__", if spec.desert { "1.0" } else { "0.0" })
     replace_all(out, "__TITLE__", esc(title))
 }
 
