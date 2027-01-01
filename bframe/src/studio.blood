@@ -21,6 +21,8 @@ struct State {
     clip: str = "Gallop"
     scene_mode: bool = false
     thumbs: Vec<Vec<u8>> = []
+    chat: Vec<str> = []
+    open_sec: u64 = 0
     scene_prompt: str = ""
     path: str = "project.json"
     out_name: str = "film.mp4"
@@ -58,7 +60,7 @@ enum Msg {
     ReorderStart(u64), ReorderMove(f32), ReorderEnd
     PickKey(u64, u64), SetKeyAngle(f32), SetKeyDist(f32), ClearKeys
     RenderStoryboard, SetClip(str)
-    ScenePromptChanged(str), DirectScene, LoadThumbs
+    ScenePromptChanged(str), DirectScene, LoadThumbs, ToggleSec(u64)
 }
 
 // ---------------------------------------------------------------- palette
@@ -66,7 +68,7 @@ fn c_bg() -> ui.Color { ui.Color.srgb(10u8, 10u8, 11u8, 1.0) }
 fn c_panel() -> ui.Color { ui.Color.srgb(17u8, 17u8, 19u8, 1.0) }
 fn c_panel2() -> ui.Color { ui.Color.srgb(24u8, 24u8, 27u8, 1.0) }
 fn c_line() -> ui.Color { ui.Color.srgb(38u8, 38u8, 42u8, 1.0) }
-fn c_accent() -> ui.Color { ui.Color.srgb(250u8, 250u8, 250u8, 1.0) }
+fn c_accent() -> ui.Color { ui.Color.srgb(229u8, 57u8, 53u8, 1.0) }
 fn c_ink() -> ui.Color { ui.Color.srgb(250u8, 250u8, 250u8, 1.0) }
 fn c_muted() -> ui.Color { ui.Color.srgb(161u8, 161u8, 170u8, 1.0) }
 fn c_good() -> ui.Color { ui.Color.srgb(94u8, 209u8, 140u8, 1.0) }
@@ -139,7 +141,18 @@ fn preset(ix: u64) -> (str, str) {
 fn kinds() -> Vec<str> { ["hook", "reveal", "detail", "lifestyle", "endcard", "hero"] }
 fn cameras() -> Vec<str> { ["push-in", "orbit", "macro", "dolly", "static", "pan"] }
 fn transitions() -> Vec<str> { ["cut", "dissolve", "fade", "wipe"] }
-fn accents() -> Vec<str> { ["#e8b34b", "#7dd3fc", "#f472b6", "#94a3b8", "#5ed18c"] }
+fn accents() -> Vec<str> { ["#e53935", "#e8b34b", "#7dd3fc", "#f472b6", "#94a3b8", "#5ed18c"] }
+fn accent_hexes() -> Vec<str> { accents() }
+fn accent_color(hex: str) -> ui.Color {
+    match hex {
+        "#e53935" => ui.Color.srgb(229u8, 57u8, 53u8, 1.0)
+        "#e8b34b" => ui.Color.srgb(232u8, 179u8, 75u8, 1.0)
+        "#7dd3fc" => ui.Color.srgb(125u8, 211u8, 252u8, 1.0)
+        "#f472b6" => ui.Color.srgb(244u8, 114u8, 182u8, 1.0)
+        "#5ed18c" => ui.Color.srgb(94u8, 209u8, 140u8, 1.0)
+        _ => ui.Color.srgb(148u8, 163u8, 184u8, 1.0)
+    }
+}
 
 // ------------------------------------------------------------------- draw
 
@@ -180,42 +193,51 @@ fn draw(s: State, mut v: ui.View<Msg>) {
 }
 
 fn draw_topbar(s: State, mut v: ui.View<Msg>) {
-    let bar = st_panel(mut v, c_panel())
-    v.row("topbar", ui.Box { w: .Fill, align: .Center, gap: 8.0, style: bar }) { mut v =>
-        let mark = v.style(ui.Style { bg: .Some(c_accent()), radius: 7.0, pad: ui.Insets.all(7.0) })
-        v.col("mark", ui.Box { style: mark }) { mut v =>
-            v.text("b", "bF", st_text(mut v, 14.0, ui.FACE_BOLD, c_bg()))
-        }
-        v.col("titles", ui.Box { w: .Fixed { pt: 230.0 }, gap: 1.0 }) { mut v =>
-            v.text("app", "bFrame Studio", st_text(mut v, 16.0, ui.FACE_SEMIBOLD, c_ink()))
-            v.text("proj", "${s.project.title}${if s.dirty { "  ● unsaved" } else { "" }}",
-                st_text(mut v, 11.0, ui.FACE_REGULAR, c_muted()))
-        }
+    v.row("topbar", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+        v.text("back", "‹  ${s.project.title}", st_text(mut v, 13.0, ui.FACE_SEMIBOLD, c_ink()))
+        v.space()
+        v.text("logo", "🎬 bFrame", st_text(mut v, 17.0, ui.FACE_BOLD, c_ink()))
         v.space()
         btn(mut v, "undo", "Undo", false, .Undo)
         btn(mut v, "open", "Open", false, .OpenProject)
         btn(mut v, "save", "Save", false, .SaveProject)
-        btn(mut v, "preview", if s.rendering { "Rendering…" } else { "▶ Render preview" }, true, .RenderPreview)
-        btn(mut v, "final", "Export final", false, .RenderFinal)
+        btn(mut v, "preview", if s.rendering { "Rendering…" } else { "▶ Preview" }, false, .RenderPreview)
+        btn(mut v, "final", "↓ Export", true, .RenderFinal)
     }
 }
 
 fn draw_sidebar(s: State, mut v: ui.View<Msg>) {
     let panel = st_panel(mut v, c_panel())
-    v.scroll("sidebar", ui.Box { w: .Fixed { pt: 278.0 }, h: .Fill, style: panel }) { mut v =>
-      v.col("sidebar_inner", ui.Box { w: .Fill, gap: 10.0 }) { mut v =>
-        v.text("h1", "Make a film", st_text(mut v, 17.0, ui.FACE_SEMIBOLD, c_ink()))
-        section(mut v, "s_scene", "1 · DESCRIBE A SCENE")
-        field(mut v, "f_scene", "e.g. a fox in a forest at sunset", s.scene_prompt,
+    v.col("chat_panel", ui.Box { w: .Fixed { pt: 320.0 }, h: .Fill, gap: 10.0, style: panel }) { mut v =>
+        seg(mut v, "chat_tabs", ["Chat", "Scenes (${s.project.shots.len()})"], 0, 290.0,
+            { _i => Msg.ToggleSec(99) })
+        v.scroll("chat_scroll", ui.Box { w: .Fill, h: .Fill }) { mut v =>
+          v.col("chat_msgs", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+            if s.chat.len() == 0 {
+                v.text("hint", "Direct the scene in plain words.\n\nTry: \"a cat rides a horse into the sea, storm, 20 seconds\"\nor \"a lantern in a forest at night\"",
+                    st_text(mut v, 12.5, ui.FACE_REGULAR, c_muted()))
+            }
+            for i in 0..s.chat.len() {
+                let mine = s.chat[i].len() > 4 && s.chat[i][0..4] == "You:"
+                let bubble = v.style(ui.Style {
+                    bg: .Some(c_panel2()), radius: 12.0
+                    pad: ui.Insets.all(10.0)
+                })
+                v.col_ix(i, ui.Box { w: .Fill, gap: 2.0, style: bubble }) { mut v =>
+                    v.text("who", if mine { "You" } else { "🎬 bFrame" },
+                        st_text(mut v, 11.0, ui.FACE_SEMIBOLD, if mine { c_muted() } else { c_accent() }))
+                    v.text("msg", s.chat[i], st_text(mut v, 12.5, ui.FACE_REGULAR, c_ink()))
+                }
+            }
+          }
+        }
+        field(mut v, "f_scene", "Direct the scene…", s.scene_prompt,
             { move t => Msg.ScenePromptChanged(t) })
-        btn(mut v, "direct_scene", "Create scene + preview", true, .DirectScene)
-        v.text("or", "— or a product commercial —",
-            st_text(mut v, 11.0, ui.FACE_REGULAR, c_muted()))
-        section(mut v, "s_brief", "2 · PRODUCT + BRIEF")
+        btn(mut v, "direct_scene", "↑ Create scene", true, .DirectScene)
+        section(mut v, "s_brief", "OR A PRODUCT COMMERCIAL")
         field(mut v, "f_product", "Product name", s.product, { move t => Msg.ProductChanged(t) })
         field(mut v, "f_brief", "Brief / headline", s.brief, { move t => Msg.BriefChanged(t) })
-        btn(mut v, "direct", "Direct commercial", true, .Direct)
-      }
+        btn(mut v, "direct", "Direct commercial", false, .Direct)
     }
 }
 
@@ -340,6 +362,7 @@ fn draw_timeline(s: State, mut v: ui.View<Msg>) {
         }
         v.stack("tl_stack", ui.Box { w: .Fill }) { mut v =>
             v.col("tracks", ui.Box { w: .Fill, gap: 4.0 }) { mut v =>
+                v.text("trk_scenes", "Scenes", st_text(mut v, 11.0, ui.FACE_SEMIBOLD, c_muted()))
                 v.row("video_track", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
                     for i in 0..s.project.shots.len() {
                         let shot = s.project.shots[i]
@@ -354,7 +377,7 @@ fn draw_timeline(s: State, mut v: ui.View<Msg>) {
                         v.row_ix(i, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 46.0 }, style: seg }) { mut v =>
                             v.col("seg_text", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
                                 v.text("seg_kind", "${i + 1} ${shot.kind} ◆",
-                                    st_text(mut v, 11.5, ui.FACE_SEMIBOLD, if selected { c_bg() } else { c_ink() }))
+                                    st_text(mut v, 11.5, ui.FACE_SEMIBOLD, if selected { c_ink() } else { c_ink() }))
                                 v.row("keys", ui.Box { gap: 6.0, align: .Center }) { mut v =>
                                     for k in 0..2 {
                                         let active = i == s.shot_ix && k == s.key_ix
@@ -370,7 +393,7 @@ fn draw_timeline(s: State, mut v: ui.View<Msg>) {
                                     }
                                 }
                                 v.text("seg_head", shot.headline,
-                                    st_text(mut v, 10.5, ui.FACE_REGULAR, if selected { c_bg() } else { c_muted() }))
+                                    st_text(mut v, 10.5, ui.FACE_REGULAR, if selected { c_ink() } else { c_muted() }))
                                 v.on_click(.PickShot(i))
                                 v.on_drag({ ev => match ev.kind {
                                     .Start => .Some(Msg.ReorderStart(i))
@@ -394,6 +417,7 @@ fn draw_timeline(s: State, mut v: ui.View<Msg>) {
                         }
                     }
                 }
+                v.text("trk_audio", "Audio", st_text(mut v, 11.0, ui.FACE_SEMIBOLD, c_muted()))
                 v.row("audio_track", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
                     for i in 0..s.project.shots.len() {
                         let shot = s.project.shots[i]
@@ -405,6 +429,22 @@ fn draw_timeline(s: State, mut v: ui.View<Msg>) {
                         v.col_ix(i, ui.Box { w: .Fixed { pt: w }, style: seg }) { mut v =>
                             v.text("cue", "♪ ${shot.transition_in}",
                                 st_text(mut v, 10.5, ui.FACE_REGULAR, c_good()))
+                            v.on_click(.PickShot(i))
+                        }
+                    }
+                }
+                v.text("trk_text", "Text", st_text(mut v, 11.0, ui.FACE_SEMIBOLD, c_muted()))
+                v.row("text_track", ui.Box { w: .Fill, gap: 3.0 }) { mut v =>
+                    for i in 0..s.project.shots.len() {
+                        let shot = s.project.shots[i]
+                        let w = (shot.duration_s / s.project.duration_s).to_f32() * total_w
+                        let seg = v.style(ui.Style {
+                            bg: .Some(c_panel2()), radius: 6.0
+                            pad: ui.Insets { left: 9.0, top: 4.0, right: 9.0, bottom: 4.0, specified: true }
+                        })
+                        v.col_ix(i, ui.Box { w: .Fixed { pt: w }, style: seg }) { mut v =>
+                            v.text("txt", if shot.headline == "" { "—" } else { shot.headline },
+                                st_text(mut v, 10.5, ui.FACE_REGULAR, c_muted()))
                             v.on_click(.PickShot(i))
                         }
                     }
@@ -437,29 +477,74 @@ fn script_lines(s: State) -> Vec<str> {
     out
 }
 
+fn sec_head(mut v: ui.View<Msg>, key: str, label: str, ix: u64, open: bool) {
+    v.row(key, ui.Box { w: .Fill, align: .Center, gap: 6.0 }) { mut v =>
+        v.text("chev", if open { "⌄" } else { "›" },
+            st_text(mut v, 13.0, ui.FACE_BOLD, c_muted()))
+        v.text("label", label, st_text(mut v, 13.0, ui.FACE_SEMIBOLD, c_ink()))
+        v.on_click(.ToggleSec(ix))
+    }
+}
+
 fn draw_inspector(s: State, mut v: ui.View<Msg>) {
     let panel = st_panel(mut v, c_panel())
-    v.col("inspector", ui.Box { w: .Fixed { pt: 296.0 }, h: .Fill, gap: 9.0, style: panel }) { mut v =>
-        v.text("insp_h", "Selected shot", st_text(mut v, 15.0, ui.FACE_SEMIBOLD, c_ink()))
+    v.scroll("inspector", ui.Box { w: .Fixed { pt: 320.0 }, h: .Fill, style: panel }) { mut v =>
+      v.col("insp_inner", ui.Box { w: .Fill, gap: 12.0 }) { mut v =>
+        seg(mut v, "insp_tabs", ["Media", "Layers", "Inspect"], 2, 290.0,
+            { _i => Msg.ToggleSec(99) })
         if s.shot_ix >= s.project.shots.len() {
             v.text("none", "Click a clip in the timeline", st_text(mut v, 12.5, ui.FACE_REGULAR, c_muted()))
             return
         }
         let shot = s.project.shots[s.shot_ix]
-        v.text("shot_id", "Shot ${s.shot_ix + 1} of ${s.project.shots.len()}",
+        v.text("shot_id", "Shot ${s.shot_ix + 1} of ${s.project.shots.len()} · ${shot.kind}",
             st_text(mut v, 12.0, ui.FACE_REGULAR, c_muted()))
-        section(mut v, "s_head", "TEXT ON SCREEN")
-        field(mut v, "f_headline", "Headline", shot.headline, { move t => Msg.HeadlineChanged(t) })
-        section(mut v, "s_dur", "HOW LONG THIS SHOT LASTS")
-        ui.kit.slider(mut v, "dur_slider", "${fmt1(shot.duration_s)} seconds", shot.duration_s.to_f32(),
-            ui.kit.SliderSpec { min: 0.5, max: 8.0, step: 0.1, width: 260.0 },
-            ui.tokens.Theme.Dark, { t => Msg.SetDurF(t) })
-        section(mut v, "s_cam", "CAMERA MOVE")
-        seg(mut v, "cams", cameras(), index_of(cameras().view_of(), shot.camera), 268.0,
-            { i => Msg.SetCamera(cameras()[i].clone()) })
+        sec_head(mut v, "h_move", "Movement & Transitions", 0, s.open_sec == 0)
+        if s.open_sec == 0 {
+            section(mut v, "s_cam", "CAMERA MOVE")
+            seg(mut v, "cams", cameras(), index_of(cameras().view_of(), shot.camera), 290.0,
+                { i => Msg.SetCamera(cameras()[i].clone()) })
+            section(mut v, "s_trans", "TRANSITION IN")
+            seg(mut v, "trans", transitions(), index_of(transitions().view_of(), shot.transition_in), 290.0,
+                { i => Msg.SetTransition(transitions()[i].clone()) })
+            section(mut v, "s_kind", "SHOT KIND")
+            seg(mut v, "kinds", kinds(), index_of(kinds().view_of(), shot.kind), 290.0,
+                { i => Msg.SetKind(kinds()[i].clone()) })
+        }
+        sec_head(mut v, "h_color", "Color Grade", 1, s.open_sec == 1)
+        if s.open_sec == 1 {
+            section(mut v, "s_accent", "ACCENT (LIGHTS THE HERO)")
+            v.row("accents", ui.Box { gap: 8.0 }) { mut v =>
+                for hex in accent_hexes() {
+                    let dot = v.style(ui.Style {
+                        bg: .Some(accent_color(hex)), radius: 999.0
+                        border: .Some(if s.project.accent == hex { c_ink() } else { c_line() })
+                        border_w: 2.0, pad: ui.Insets.all(11.0)
+                    })
+                    v.col("dot_$hex", ui.Box { style: dot }) { mut v =>
+                        v.on_click(.SetAccent(hex.clone()))
+                    }
+                }
+            }
+        }
+        sec_head(mut v, "h_sound", "Sound", 2, s.open_sec == 2)
+        if s.open_sec == 2 {
+            v.text("sound_info", "Cues are directed per shot and mastered to -14 LUFS automatically.",
+                st_text(mut v, 12.0, ui.FACE_REGULAR, c_muted()))
+        }
+        sec_head(mut v, "h_text", "Text & Timing", 3, s.open_sec == 3)
+        if s.open_sec == 3 {
+            section(mut v, "s_head", "TEXT ON SCREEN")
+            field(mut v, "f_headline", "Headline", shot.headline, { move t => Msg.HeadlineChanged(t) })
+            section(mut v, "s_dur", "HOW LONG THIS SHOT LASTS")
+            ui.kit.slider(mut v, "dur_slider", "${fmt1(shot.duration_s)} seconds", shot.duration_s.to_f32(),
+                ui.kit.SliderSpec { min: 0.5, max: 8.0, step: 0.1, width: 280.0 },
+                ui.tokens.Theme.Dark, { t => Msg.SetDurF(t) })
+        }
         v.row("edit_row", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-            btn(mut v, "dup", "Duplicate shot", false, .DuplicateShot)
-            btn(mut v, "del", "Delete shot", false, .DeleteShot)
+            btn(mut v, "dup", "Duplicate", false, .DuplicateShot)
+            btn(mut v, "del", "Delete", false, .DeleteShot)
+            btn(mut v, "add", "+ Shot", false, .AddShot)
         }
         let errors = bloodframe.director.validate_project(s.project)
         if errors.len() > 0 {
@@ -468,6 +553,7 @@ fn draw_inspector(s: State, mut v: ui.View<Msg>) {
                 v.text("error_$i", "• ${errors[i]}", st_text(mut v, 12.0, ui.FACE_REGULAR, c_bad()))
             }
         }
+      }
     }
 }
 
@@ -621,8 +707,10 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg>
             }
             s.status = "Storyboard thumbnails loaded"
         }
+        .ToggleSec(i) => s.open_sec = if s.open_sec == i { 99 } else { i }
         .ScenePromptChanged(t) => s.scene_prompt = t
         .DirectScene => {
+            s.chat.push("You: ${s.scene_prompt}")
             s.scene_mode = true
             let spec = bloodframe.scene_prompt.parse(s.scene_prompt)
             s.model = spec.hero.clone()
@@ -631,7 +719,8 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg>
             s.model_tris = bloodframe.model_preview.load(asset.path)
             let source = bloodframe.bridge.generate_scene(s.scene_prompt, "bframe_studio_film")
             if write_file("src/examples/flagship/bframe_studio_film.blood", source) {
-                s.status = "Scene directed: ${spec.hero} ${spec.clip}${if spec.rider != "" { " + rider ${spec.rider}" } else { "" }} — rendering preview"
+                s.chat.push("bFrame: Done — ${spec.hero} ${spec.clip}${if spec.rider != "" { " with ${spec.rider} riding" } else { "" }}${if spec.sea { ", by the sea" } else { "" }}${if spec.storm > 0.0 { ", storm rising" } else { "" }}${if spec.sunset { ", at sunset" } else { "" }}${if spec.forest { ", in the forest" } else { "" }}${if spec.snow { ", in the snow" } else { "" }}${if spec.desert { ", in the desert" } else { "" }}${if spec.night { ", at night" } else { "" }}. Rendering your preview now.")
+                s.status = "Rendering preview…"
                 return start_render(mut s, move cmds, "Scene preview",
                     "SHELL:./target/bframe_studio_film --preview-args 2>/dev/null; ./target/bframe_studio_film --set spp=8 --set bounces=3 --set denoise=1 --layout-size --fps 30 -o scene.mp4")
             }
