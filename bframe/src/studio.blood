@@ -17,6 +17,7 @@ struct State {
     trim_base_s: f64 = 0.0
     drag_ix: u64 = 0
     drag_consumed: f32 = 0.0
+    key_ix: u64 = 0
     path: str = "project.json"
     out_name: str = "nova.mp4"
     shot_ix: u64 = 1
@@ -44,6 +45,7 @@ enum Msg {
     SetModel(str), FetchAssets, SetInspTab(u64)
     TrimStart(u64), TrimMove(u64, f32), TrimEnd
     ReorderStart(u64), ReorderMove(f32), ReorderEnd
+    PickKey(u64, u64), SetKeyAngle(f32), SetKeyDist(f32), ClearKeys
 }
 
 // ---------------------------------------------------------------- palette
@@ -330,6 +332,20 @@ fn draw_timeline(s: State, mut v: ui.View<Msg>) {
                             v.col("seg_text", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
                                 v.text("seg_kind", "${i + 1} ${shot.kind} ◆",
                                     st_text(mut v, 11.5, ui.FACE_SEMIBOLD, if selected { c_bg() } else { c_ink() }))
+                                v.row("keys", ui.Box { gap: 6.0, align: .Center }) { mut v =>
+                                    for k in 0..2 {
+                                        let active = i == s.shot_ix && k == s.key_ix
+                                        let set = if k == 0 {
+                                            shot.cam_angle0 != 0.0 || shot.cam_dist0 != 0.0
+                                        } else {
+                                            shot.cam_angle1 != 0.0 || shot.cam_dist1 != 0.0
+                                        }
+                                        v.text("key_$k", if set { "◆" } else { "◇" },
+                                            st_text(mut v, 13.0, ui.FACE_BOLD,
+                                                if active { c_bg() } else { c_accent() }))
+                                        v.on_click(.PickKey(i, k))
+                                    }
+                                }
                                 v.text("seg_head", shot.headline,
                                     st_text(mut v, 10.5, ui.FACE_REGULAR, if selected { c_bg() } else { c_muted() }))
                                 v.on_click(.PickShot(i))
@@ -402,6 +418,16 @@ fn draw_inspector(s: State, mut v: ui.View<Msg>) {
         section(mut v, "s_camera", "CAMERA")
         seg(mut v, "cams", cameras(), index_of(cameras().view_of(), shot.camera), 268.0,
             { i => Msg.SetCamera(cameras()[i].clone()) })
+        section(mut v, "s_keys", "KEYFRAME ◆ ${s.key_ix + 1} (0 = auto)")
+        ui.kit.slider(mut v, "key_angle", "Angle",
+            (if s.key_ix == 0 { shot.cam_angle0 } else { shot.cam_angle1 }).to_f32(),
+            ui.kit.SliderSpec { min: -1.6, max: 1.6, step: 0.05, width: 260.0 },
+            ui.tokens.Theme.Dark, { t => Msg.SetKeyAngle(t) })
+        ui.kit.slider(mut v, "key_dist", "Distance",
+            (if s.key_ix == 0 { shot.cam_dist0 } else { shot.cam_dist1 }).to_f32(),
+            ui.kit.SliderSpec { min: 0.0, max: 9.0, step: 0.1, width: 260.0 },
+            ui.tokens.Theme.Dark, { t => Msg.SetKeyDist(t) })
+        btn(mut v, "clear_keys", "Clear keys (auto)", false, .ClearKeys)
         }
         if s.insp_tab == 0 {
         section(mut v, "s_trans", "TRANSITION IN")
@@ -585,6 +611,36 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg>
             }
         }
         .ReorderEnd => { s.status = "Order updated — Undo restores" }
+        .PickKey(i, k) => {
+            s.shot_ix = i
+            s.key_ix = k
+            s.insp_tab = 1
+            s.status = "Camera key ${k + 1} of shot ${i + 1} — drag sliders"
+        }
+        .SetKeyAngle(v) => {
+            if s.shot_ix < s.project.shots.len() && !s.project.shots[s.shot_ix].locked {
+                if s.key_ix == 0 { s.project.shots[s.shot_ix].cam_angle0 = v.to_f64() }
+                else { s.project.shots[s.shot_ix].cam_angle1 = v.to_f64() }
+                s.dirty = true
+            }
+        }
+        .SetKeyDist(v) => {
+            if s.shot_ix < s.project.shots.len() && !s.project.shots[s.shot_ix].locked {
+                if s.key_ix == 0 { s.project.shots[s.shot_ix].cam_dist0 = v.to_f64() }
+                else { s.project.shots[s.shot_ix].cam_dist1 = v.to_f64() }
+                s.dirty = true
+            }
+        }
+        .ClearKeys => {
+            if s.shot_ix < s.project.shots.len() {
+                snapshot(mut s)
+                s.project.shots[s.shot_ix].cam_angle0 = 0.0
+                s.project.shots[s.shot_ix].cam_angle1 = 0.0
+                s.project.shots[s.shot_ix].cam_dist0 = 0.0
+                s.project.shots[s.shot_ix].cam_dist1 = 0.0
+                s.status = "Camera keys cleared (auto language)"
+            }
+        }
         .SetModel(id) => {
             s.model = id.clone()
             let asset = bloodframe.assets.find(id)

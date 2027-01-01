@@ -319,6 +319,10 @@ fn camera_params(shot: bloodframe.director.Shot, ix: u64) -> str {
     } else if shot.camera == "pan" {
         tx0 = -0.3; tx1 = 0.3; a1 = a0
     }
+    if shot.cam_angle0 != 0.0 { a0 = shot.cam_angle0 }
+    if shot.cam_angle1 != 0.0 { a1 = shot.cam_angle1 }
+    if shot.cam_dist0 != 0.0 { d0 = shot.cam_dist0 }
+    if shot.cam_dist1 != 0.0 { d1 = shot.cam_dist1 }
     "(${a0.to_f32()}f32, ${a1.to_f32()}f32, ${d0.to_f32()}f32, ${d1.to_f32()}f32, ${h0.to_f32()}f32, ${h1.to_f32()}f32, ${focal.to_f32()}f32, ${stop.to_f32()}f32, ${ty.to_f32()}f32, ${tx0.to_f32()}f32, ${tx1.to_f32()}f32, ${ease.to_f32()}f32)"
 }
 

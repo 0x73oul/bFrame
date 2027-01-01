@@ -14,6 +14,11 @@ pub struct Shot {
     pub camera: str = "push-in"
     pub transition_in: str = "cut"
     pub locked: bool = false
+    // Camera keyframes (diamonds): 0 = auto from kind/camera language.
+    pub cam_angle0: f64 = 0.0
+    pub cam_angle1: f64 = 0.0
+    pub cam_dist0: f64 = 0.0
+    pub cam_dist1: f64 = 0.0
 }
 
 @derive(std.Json)
