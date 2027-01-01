@@ -1,0 +1,46 @@
+namespace bloodframe.assets
+
+// Asset library: real glTF models available to directed films.
+// Files live in assets/models/ (fetch: ./scripts/bframe assets).
+// All entries are CC0 (Quaternius); see assets/models/README.md.
+
+pub struct Asset {
+    pub id: str
+    pub label: str
+    pub path: str
+    pub clip: str
+    pub scale: f32
+    pub y: f32
+    pub license: str
+}
+
+pub fn catalog() -> Vec<Asset> {
+    [
+        Asset {
+            id: "none", label: "Procedural hero", path: "", clip: ""
+            scale: 1.0, y: 0.0, license: "built-in"
+        },
+        Asset {
+            id: "horse", label: "Horse (gallop)", path: "assets/models/horse.glb"
+            clip: "Gallop", scale: 0.85, y: -0.10, license: "CC0 Quaternius"
+        },
+        Asset {
+            id: "cat", label: "Cat (idle)", path: "assets/models/cat.glb"
+            clip: "Idle", scale: 0.85, y: 0.55, license: "CC0 Quaternius"
+        },
+    ]
+}
+
+pub fn find(id: str) -> Asset {
+    for asset in catalog() {
+        if asset.id == id { return asset.clone() }
+    }
+    catalog()[0].clone()
+}
+
+test "assets: catalog has procedural + real models" {
+    let c = catalog()
+    assert c.len() == 3
+    assert find("horse").clip == "Gallop"
+    assert find("nope").id == "none"
+}

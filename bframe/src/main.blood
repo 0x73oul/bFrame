@@ -14,6 +14,16 @@ pub fn main() -> u8 {
             }
             return 1
         }
+        if args.len() >= 5 && args[0] == "--bridge-model" {
+            let project = bloodframe.director.direct(args[1], args[2], 15.0)
+            let source = bloodframe.bridge.generate_film_model(project, "bframe_model_film", args[3])
+            let written: Option<()> = try std.sys.Fs.write(args[4], std.bytes.of_str(source))
+            if written is .Some(_) {
+                let _ = try std.sys.Stdio.write_out("wrote ${args[4]} (${source.len()} bytes)\n")
+                return 0
+            }
+            return 1
+        }
         if args.len() >= 4 && args[0] == "--variants" {
             let project = bloodframe.director.direct(args[1], args[2], 15.0)
             let spec = bloodframe.bridge.VariantSpec {

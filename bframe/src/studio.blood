@@ -11,6 +11,7 @@ struct State {
     project: bloodframe.director.Project = bloodframe.director.direct("Time, perfected", "Nova Watch", 15.0)
     brief: str = "Time, perfected"
     product: str = "Nova Watch"
+    model: str = "none"
     path: str = "project.json"
     out_name: str = "nova.mp4"
     shot_ix: u64 = 1
@@ -35,6 +36,7 @@ enum Msg {
     RenderPreview, RenderFinal, RenderStill, PollRender
     PlayPause, Tick, PrevShot, NextShot
     Scrub(f32), SetDurF(f32), SetSppF(f32)
+    SetModel(str), FetchAssets
 }
 
 // ---------------------------------------------------------------- palette
@@ -180,6 +182,11 @@ fn draw_sidebar(s: State, mut v: ui.View<Msg>) {
                 chip(mut v, "preset_$i", product, s.product == product, .Preset(i))
             }
         }
+        section(mut v, "s_models", "MODEL / ASSET LIBRARY")
+        for asset in bloodframe.assets.catalog() {
+            chip(mut v, "model_${asset.id}", asset.label, s.model == asset.id, .SetModel(asset.id.clone()))
+        }
+        btn(mut v, "fetch_assets", "Download models (CC0)", false, .FetchAssets)
         section(mut v, "s_layers", "LAYERS / SHOTS")
         for i in 0..s.project.shots.len() {
             let shot = s.project.shots[i]
@@ -458,6 +465,9 @@ fn read_file(path: str) -> Option<str> needs { std.sys.Fs } {
     .None
 }
 fn film_source(s: State) -> str {
+    if s.model != "none" {
+        return bloodframe.bridge.generate_film_model(s.project, "bframe_studio_film", s.model)
+    }
     let spec = bloodframe.bridge.VariantSpec {
         headlines: [], formats: [[s.project.width, s.project.height]], offers: []
     }
@@ -491,6 +501,18 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg>
     needs { std.sys.Fs, std.sys.Process, std.sys.Env }
 {
     match msg {
+        .SetModel(id) => {
+            s.model = id.clone()
+            let asset = bloodframe.assets.find(id)
+            s.status = if id == "none" { "Hero: procedural profile" }
+                else { "Hero model: ${asset.label} (${asset.license}) — Preview renders it" }
+        }
+        .FetchAssets => {
+            let ran: Option<std.sys.Output> = try std.sys.Process.run(
+                std.sys.shell_command("bash scripts/bframe-assets.sh"))
+            s.status = if ran is .Some(_) { "Models downloaded to assets/models/" }
+                else { "Asset download failed (launch studio from repo root)" }
+        }
         .BriefChanged(t) => s.brief = t
         .ProductChanged(t) => s.product = t
         .PathChanged(t) => s.path = t
