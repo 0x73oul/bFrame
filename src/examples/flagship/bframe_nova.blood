@@ -35,7 +35,6 @@ priv fn controls(mut params: bloodshot.FilmParams) -> Settings fails { bloodshot
     Settings { spp: spp.to_u32(), bounces: bounces.to_u32(), denoise: denoise.to_u32() }
 }
 
-@derive(Copy)
 pub struct Film {
     priv headline_ws: [f32; 5]
     priv settings: Settings
@@ -44,6 +43,10 @@ pub struct Film {
     priv part3_id: bloodshot.MeshId
     priv sweep_id: bloodshot.MeshId
     priv card_id: bloodshot.MeshId
+    priv model_n: u64
+    priv model_poses: u64
+    priv model_mesh: [bloodshot.MeshId; 96]
+    priv model_mat: [bloodshot.Material3D; 8]
 }
 
 priv fn shot_headline(ix: u64) -> str {
@@ -123,11 +126,21 @@ priv fn expose(r: Film, mut s: bloodshot.Scene3D, shot: u64, local: f32, shutter
         s.begin_shutter(open, close, bloodshot.Trace3D {
             spp: r.settings.spp, bounces: r.settings.bounces, sample_key: .Some(191u64)
             denoise_passes: r.settings.denoise, coverage_filter: 0.62
-            environment: vec3(0.03, 0.036, 0.045), exposure: 1.12
+            environment: vec3(0.045, 0.055, 0.075), exposure: 1.12
+            zenith: vec3(0.02, 0.028, 0.05), dome_power: 1.4
+            fog: bloodshot.Fog { density: 0.006, height_falloff: 0.3, base_y: 0.0, start_m: 9.0, max_opacity: 0.6, color: vec3(0.05, 0.065, 0.09) }
         })
+        if r.model_n > 0 {
+            let t_s = shot.to_f32() * (SHOT_NS.to_f32() / 1000000000.0) + local * (SHOT_NS.to_f32() / 1000000000.0)
+            let pose = if r.model_poses > 1 { ((t_s * 1.6) % 1.0 * r.model_poses.to_f32()).to_u64() % r.model_poses } else { 0 }
+            let sc = 1.0f32
+            let place = bloodshot.Transform3D { x: vec3(sc, 0.0, 0.0), y: vec3(0.0, sc, 0.0), z: vec3(0.0, 0.0, sc), origin: vec3(0.0, 0.0f32, 0.0) }
+            for i in 0..r.model_n { s.instance(r.model_mesh[pose * 8 + i], place, r.model_mat[i].clone()) }
+        } else {
         s.instance(r.hero_id, bloodshot.Transform3D {}, bloodshot.Material3D { albedo: vec3(0.72, 0.46, 0.16), metallic: 1.0, roughness: 0.24 })
         s.instance(r.part2_id, bloodshot.Transform3D.at(vec3(0.0, 1.0, 0.0)), bloodshot.Material3D { albedo: vec3(0.85, 0.87, 0.9), metallic: 1.0, roughness: 0.12 })
         s.instance(r.part3_id, bloodshot.Transform3D.align_y(vec3(1.04, 0.5, 0.0), vec3(1.0, 0.0, 0.0)), bloodshot.Material3D { albedo: vec3(0.72, 0.46, 0.16), metallic: 1.0, roughness: 0.24 })
+        }
         s.instance(r.sweep_id, bloodshot.Transform3D {}, bloodshot.Material3D {
             albedo: vec3(0.028, 0.034, 0.05), roughness: 0.7
         })
@@ -160,6 +173,18 @@ impl bloodshot.Painter for Film {
             transitions(mut v, shot, local, stage.canvas.w)
         }
     }
+}
+
+priv fn part_meshes96(parts: [bloodshot.GlbInstance3D], blank: bloodshot.MeshId) -> [bloodshot.MeshId; 96] {
+    let out: [bloodshot.MeshId; 96] = [blank; 96]
+    for i in 0..parts.len() { if i < 96 { out[i] = parts[i].part.mesh } }
+    out
+}
+priv fn part_mats(parts: [bloodshot.GlbInstance3D]) -> [bloodshot.Material3D; 8] {
+    let d = bloodshot.Material3D {}
+    let out: [bloodshot.Material3D; 8] = [d.clone(), d.clone(), d.clone(), d.clone(), d.clone(), d.clone(), d.clone(), d]
+    for i in 0..parts.len() { if i < 8 { out[i] = parts[i].part.material.clone() } }
+    out
 }
 
 priv fn build_scene(path: Option<str>, settings: Settings) -> bloodshot.Scene<Film> needs { std.sys.Fs, bloodshot.TextHost } fails { bloodshot.Error } {
@@ -206,6 +231,9 @@ priv fn build_scene(path: Option<str>, settings: Settings) -> bloodshot.Scene<Fi
         }
         .None => []
     }
+    let model_baked: Vec<bloodshot.GlbInstance3D> = []
+    let model_poses = 0u64
+    let blank_mesh = g.add(bloodshot.Mesh3D.panel())
     let rig = Film {
         headline_ws: [bloodshot.exact_advance("Time, perfected", 34.0, ui.FACE_SEMIBOLD), bloodshot.exact_advance("Nova Watch", 34.0, ui.FACE_SEMIBOLD), bloodshot.exact_advance("Crafted in detail", 34.0, ui.FACE_SEMIBOLD), bloodshot.exact_advance("Made for every day", 34.0, ui.FACE_SEMIBOLD), bloodshot.exact_advance("Nova Watch", 34.0, ui.FACE_SEMIBOLD), ]
         settings: settings
@@ -214,6 +242,10 @@ priv fn build_scene(path: Option<str>, settings: Settings) -> bloodshot.Scene<Fi
         part3_id: g.add(part3())
         sweep_id: g.add(bloodshot.Mesh3D.cyclorama(30.0, 10.0, -8.0, 3.6, 12.0))
         card_id: g.add(bloodshot.Mesh3D.panel())
+        model_n: if model_poses > 0 && model_baked.len() / model_poses > 8 { 8 } else if model_poses > 0 { model_baked.len() / model_poses } else { 0 }
+        model_poses: model_poses
+        model_mesh: part_meshes96(model_baked.view_of(), blank_mesh)
+        model_mat: part_mats(model_baked.view_of())
     }
     bloodshot.Scene<Film> {
         title: "Nova Watch — Time, perfected", duration_ns: SHOTS * SHOT_NS, tl: seq.compile_timeline()?

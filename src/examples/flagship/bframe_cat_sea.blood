@@ -88,10 +88,17 @@ priv fn expose(r: Film, mut s: bloodshot.Scene3D, shot: u64, local: f32, shutter
     s.begin_shutter(open, close, bloodshot.Trace3D {
         spp: r.settings.spp, bounces: r.settings.bounces, sample_key: .Some(191u64)
         denoise_passes: r.settings.denoise, coverage_filter: 0.62
-        environment: vec3(0.035 * dark, 0.045 * dark, 0.065 * dark), exposure: 1.12
+        environment: vec3(0.10 * dark, 0.13 * dark, 0.18 * dark), exposure: 1.12
+        zenith: vec3(0.05 * dark, 0.07 * dark, 0.12 * dark), dome_power: 1.6
+        fog: bloodshot.Fog {
+            density: 0.012 + storm(shot) * 0.05, height_falloff: 0.22
+            base_y: 0.0, start_m: 6.0, max_opacity: 0.92
+            color: vec3(0.16 * dark, 0.20 * dark, 0.27 * dark)
+        }
     })
     let sea_mat = bloodshot.Material3D {
-        albedo: vec3(0.012, 0.05, 0.085), metallic: 0.0, roughness: 0.16
+        albedo: vec3(0.010, 0.045, 0.080), metallic: 0.0, roughness: 0.08
+        transmission: 0.35, base_ior: 1.33
     }
     s.instance(r.sea_id, bloodshot.Transform3D.at(vec3(0.0, -0.02, 0.0)), sea_mat)
     // Wave crests rolling toward camera, higher as the storm builds.
@@ -254,6 +261,38 @@ priv fn part_worlds(parts: [bloodshot.GlbInstance3D]) -> [bloodshot.Transform3D;
     out
 }
 
+priv fn sea_mesh() -> bloodshot.Mesh3D {
+    // Displaced water grid: layered sine swells, flat-shaded normals
+    // computed per vertex from the height gradient.
+    let mesh = bloodshot.Mesh3D {}
+    let n = 56u64
+    let extent = 36.0f32
+    for j in 0..n {
+        for i in 0..n {
+            let x = -extent + 2.0 * extent * i.to_f32() / (n - 1).to_f32()
+            let z = -extent + 2.0 * extent * j.to_f32() / (n - 1).to_f32()
+            let h = sea_height(x, z)
+            let e = 0.35f32
+            let dx = sea_height(x + e, z) - sea_height(x - e, z)
+            let dz = sea_height(x, z + e) - sea_height(x, z - e)
+            mesh.vertex(vec3(x, h, z), vec3(-dx, 2.0 * e, -dz).unit(), 0.0, 0.0)
+        }
+    }
+    for j in 0..(n - 1) {
+        for i in 0..(n - 1) {
+            let a = (j * n + i).to_u32()
+            mesh.indices.push(a); mesh.indices.push(a + 1); mesh.indices.push(a + n.to_u32())
+            mesh.indices.push(a + 1); mesh.indices.push(a + n.to_u32() + 1); mesh.indices.push(a + n.to_u32())
+        }
+    }
+    mesh
+}
+priv fn sea_height(x: f32, z: f32) -> f32 {
+    0.16 * std.f32.sin(x * 0.32 + z * 0.21)
+        + 0.11 * std.f32.sin(z * 0.53 - x * 0.17)
+        + 0.05 * std.f32.sin((x + z) * 1.15)
+}
+
 priv fn build_scene(path: Option<str>, settings: Settings) -> bloodshot.Scene<Film> needs { std.sys.Fs, bloodshot.TextHost } fails { bloodshot.Error } {
     let g = bloodshot.Geometry3D {}
     let seq = bloodshot.Seq.new()
@@ -324,7 +363,7 @@ priv fn build_scene(path: Option<str>, settings: Settings) -> bloodshot.Scene<Fi
         sphere_id: g.add(bloodshot.Mesh3D.icosphere(1.0, 3u32))
         slab_id: g.add(bloodshot.Mesh3D.slab(vec3(1.0, 1.0, 1.0), 0.2))
         leg_id: g.add(bloodshot.Mesh3D.cylinder(0.09, 1.15, 32, true))
-        sea_id: g.add(bloodshot.Mesh3D.disc(34.0, 96))
+        sea_id: g.add(sea_mesh())
         rain_id: g.add(bloodshot.Mesh3D.cylinder(0.006, 0.42, 6, true))
         card_id: g.add(bloodshot.Mesh3D.panel())
         horse_n: if horse_poses > 0 && horse_parts.len() / horse_poses > 8 { 8 }

@@ -103,7 +103,7 @@ pub fn generate_film_model(p: bloodframe.director.Project, film_name: str, model
     out.push("        s.begin_shutter(open, close, bloodshot.Trace3D {\n")
     out.push("            spp: r.settings.spp, bounces: r.settings.bounces, sample_key: .Some(191u64)\n")
     out.push("            denoise_passes: r.settings.denoise, coverage_filter: 0.62\n")
-    out.push("            environment: vec3(0.03, 0.036, 0.045), exposure: 1.12\n        })\n")
+    out.push("            environment: vec3(0.045, 0.055, 0.075), exposure: 1.12\n            zenith: vec3(0.02, 0.028, 0.05), dome_power: 1.4\n            fog: bloodshot.Fog { density: 0.006, height_falloff: 0.3, base_y: 0.0, start_m: 9.0, max_opacity: 0.6, color: vec3(0.05, 0.065, 0.09) }\n        })\n")
     out.push("        if r.model_n > 0 {\n")
     out.push("            let t_s = shot.to_f32() * (SHOT_NS.to_f32() / 1000000000.0) + local * (SHOT_NS.to_f32() / 1000000000.0)\n")
     out.push("            let pose = if r.model_poses > 1 { ((t_s * 1.6) % 1.0 * r.model_poses.to_f32()).to_u64() % r.model_poses } else { 0 }\n")
