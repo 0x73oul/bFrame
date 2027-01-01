@@ -20,6 +20,7 @@ struct State {
     key_ix: u64 = 0
     clip: str = "Gallop"
     scene_mode: bool = false
+    thumbs: Vec<Vec<u8>> = []
     scene_prompt: str = "a cat rides a horse into the sea, storm, 20 seconds"
     path: str = "project.json"
     out_name: str = "nova.mp4"
@@ -50,7 +51,7 @@ enum Msg {
     ReorderStart(u64), ReorderMove(f32), ReorderEnd
     PickKey(u64, u64), SetKeyAngle(f32), SetKeyDist(f32), ClearKeys
     RenderStoryboard, SetClip(str)
-    ScenePromptChanged(str), DirectScene
+    ScenePromptChanged(str), DirectScene, LoadThumbs
 }
 
 // ---------------------------------------------------------------- palette
@@ -334,6 +335,7 @@ fn draw_storyboard(s: State, mut v: ui.View<Msg>) {
                 st_text(mut v, 11.0, ui.FACE_REGULAR, c_muted()))
             v.space()
             btn(mut v, "sb_render", "Render stills", false, .RenderStoryboard)
+            btn(mut v, "sb_load", "Load thumbs", false, .LoadThumbs)
         }
         v.row("sb_cards", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
             let profile = bloodframe.bridge.hero_profile(s.product).name
@@ -349,11 +351,31 @@ fn draw_storyboard(s: State, mut v: ui.View<Msg>) {
                     let kind = shot.kind.clone()
                     let prof = if s.model_tris.len() > 0 { "model" } else { profile.clone() }
                     let tris = s.model_tris.clone()
+                    let thumb = if i < s.thumbs.len() { s.thumbs[i].clone() } else { [] }
                     v.canvas("sb_canvas", ui.Size { w: 184.0, h: 104.0 },
                         { mut c, _t =>
-                            bloodframe.studio_preview.paint(mut c, 184.0, 104.0, kind, prof, 0.5)
-                            if tris.len() > 0 {
-                                bloodframe.model_preview.paint(mut c, 184.0, 104.0, tris.view_of(), 0.5)
+                            if thumb.len() >= 184 * 104 * 4 {
+                                // Real rendered still, 2px cells.
+                                c.set_clip(ui.Rect.new(0.0, 0.0, 184.0, 104.0))
+                                for y in 0..52 {
+                                    for x in 0..92 {
+                                        let at = ((y * 2) * 184 + x * 2) * 4
+                                        let px = x.to_f32() * 2.0
+                                        let py = y.to_f32() * 2.0
+                                        let ink = ui.Color.srgb(thumb[at], thumb[at + 1], thumb[at + 2], 1.0)
+                                        c.tri_solid(ui.canvas.Pt.new(px, py),
+                                            ui.canvas.Pt.new(px + 2.0, py),
+                                            ui.canvas.Pt.new(px, py + 2.0), ink, 0)
+                                        c.tri_solid(ui.canvas.Pt.new(px + 2.0, py),
+                                            ui.canvas.Pt.new(px + 2.0, py + 2.0),
+                                            ui.canvas.Pt.new(px, py + 2.0), ink, 0)
+                                    }
+                                }
+                            } else {
+                                bloodframe.studio_preview.paint(mut c, 184.0, 104.0, kind, prof, 0.5)
+                                if tris.len() > 0 {
+                                    bloodframe.model_preview.paint(mut c, 184.0, 104.0, tris.view_of(), 0.5)
+                                }
                             }
                         })
                     v.text("sb_kind", "${i + 1} · ${shot.kind} · ${fmt1(shot.duration_s)}s",
@@ -712,6 +734,19 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg>
             }
         }
         .ReorderEnd => { s.status = "Order updated — Undo restores" }
+        .LoadThumbs => {
+            s.thumbs = []
+            for i in 0..s.project.shots.len() {
+                let data: Option<Vec<u8>> = try std.sys.Fs.read(
+                    "renders/storyboard/shot-${i + 1}.rgba")
+                if data is .Some(bytes) {
+                    s.thumbs.push(bytes)
+                } else {
+                    s.thumbs.push([])
+                }
+            }
+            s.status = "Storyboard thumbnails loaded"
+        }
         .ScenePromptChanged(t) => s.scene_prompt = t
         .DirectScene => {
             s.scene_mode = true
@@ -1012,7 +1047,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg>
             for i in 0..s.project.shots.len() {
                 let mid = acc + s.project.shots[i].duration_s * 0.5
                 let frame = (mid * s.project.fps.to_f64()).to_u64()
-                cmds_str.push(" && ./target/bframe_studio_film --still renders/storyboard/shot-${i + 1}.png --at f$frame --set spp=16 --layout-size")
+                cmds_str.push(" && ./target/bframe_studio_film --still renders/storyboard/shot-${i + 1}.png --at f$frame --set spp=16 --layout-size && ffmpeg -y -v error -i renders/storyboard/shot-${i + 1}.png -vf scale=184:104 -f rawvideo -pix_fmt rgba renders/storyboard/shot-${i + 1}.rgba")
                 acc = acc + s.project.shots[i].duration_s
             }
             return start_render(mut s, move cmds, "Storyboard stills",
