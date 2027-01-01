@@ -46,6 +46,7 @@ enum Msg {
     TrimStart(u64), TrimMove(u64, f32), TrimEnd
     ReorderStart(u64), ReorderMove(f32), ReorderEnd
     PickKey(u64, u64), SetKeyAngle(f32), SetKeyDist(f32), ClearKeys
+    RenderStoryboard
 }
 
 // ---------------------------------------------------------------- palette
@@ -159,6 +160,7 @@ fn draw(s: State, mut v: ui.View<Msg>) {
             draw_center(s, mut v)
             draw_inspector(s, mut v)
         }
+        draw_storyboard(s, mut v)
         draw_timeline(s, mut v)
         draw_statusbar(s, mut v)
     }
@@ -302,6 +304,48 @@ fn draw_center(s: State, mut v: ui.View<Msg>) {
             v.scroll("logscroll", ui.Box { w: .Fill, h: .Fill }) { mut v =>
                 v.text("log", if s.log == "" { "Evaluate the project or render a preview — results appear here." } else { s.log },
                     st_text(mut v, 12.0, ui.FACE_REGULAR, c_muted()))
+            }
+        }
+    }
+}
+
+fn draw_storyboard(s: State, mut v: ui.View<Msg>) {
+    let panel = st_panel(mut v, c_panel())
+    v.col("storyboard", ui.Box { w: .Fill, gap: 6.0, style: panel }) { mut v =>
+        v.row("sb_head", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
+            v.text("sb_title", "Storyboard", st_text(mut v, 13.0, ui.FACE_SEMIBOLD, c_ink()))
+            v.text("sb_meta", "click a card to select the shot",
+                st_text(mut v, 11.0, ui.FACE_REGULAR, c_muted()))
+            v.space()
+            btn(mut v, "sb_render", "Render stills", false, .RenderStoryboard)
+        }
+        v.row("sb_cards", ui.Box { w: .Fill, gap: 8.0 }) { mut v =>
+            let profile = bloodframe.bridge.hero_profile(s.product).name
+            for i in 0..s.project.shots.len() {
+                let shot = s.project.shots[i]
+                let selected = i == s.shot_ix
+                let card = v.style(ui.Style {
+                    bg: .Some(c_panel2()), radius: 9.0
+                    border: .Some(if selected { c_accent() } else { c_line() }), border_w: 1.0
+                    pad: ui.Insets.all(6.0)
+                })
+                v.col_ix(i, ui.Box { w: .Fixed { pt: 196.0 }, gap: 4.0, style: card }) { mut v =>
+                    let kind = shot.kind.clone()
+                    let prof = if s.model_tris.len() > 0 { "model" } else { profile.clone() }
+                    let tris = s.model_tris.clone()
+                    v.canvas("sb_canvas", ui.Size { w: 184.0, h: 104.0 },
+                        { mut c, _t =>
+                            bloodframe.studio_preview.paint(mut c, 184.0, 104.0, kind, prof, 0.5)
+                            if tris.len() > 0 {
+                                bloodframe.model_preview.paint(mut c, 184.0, 104.0, tris.view_of(), 0.5)
+                            }
+                        })
+                    v.text("sb_kind", "${i + 1} · ${shot.kind} · ${fmt1(shot.duration_s)}s",
+                        st_text(mut v, 11.0, ui.FACE_SEMIBOLD, c_ink()))
+                    v.text("sb_head", shot.headline,
+                        st_text(mut v, 10.5, ui.FACE_REGULAR, c_muted()))
+                    v.on_click(.PickShot(i))
+                }
             }
         }
     }
@@ -576,7 +620,12 @@ fn start_render(mut s: State, move cmds: ui.Cmds<Msg>, label: str, film_args: st
         s.status = "Render failed: cannot write film (launch studio from repo root)"
         return move cmds
     }
-    let cmd = "mkdir -p target && nohup sh -c './scripts/bloodshot build bframe_studio_film && ./target/bframe_studio_film $film_args' > target/studio-render.log 2>&1 & echo $$! > target/studio-render.pid"
+    let inner = if film_args.len() > 6 && film_args[0..6] == "SHELL:" {
+        "./scripts/bloodshot build bframe_studio_film && ${film_args[6..]}"
+    } else {
+        "./scripts/bloodshot build bframe_studio_film && ./target/bframe_studio_film $film_args"
+    }
+    let cmd = "mkdir -p target && nohup sh -c '$inner' > target/studio-render.log 2>&1 & echo $$! > target/studio-render.pid"
     let ran: Option<std.sys.Output> = try std.sys.Process.run(std.sys.shell_command(cmd))
     if ran is .Some(_) {
         s.rendering = true
@@ -914,6 +963,20 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg>
         .RenderStill => {
             return start_render(mut s, move cmds, "Still render",
                 "--still target/studio-still.png --at f180")
+        }
+        .RenderStoryboard => {
+            // One still per shot at its midpoint frame (24fps assumption
+            // scaled by project fps), into renders/storyboard/.
+            let cmds_str = "mkdir -p renders/storyboard"
+            let acc = 0.0f64
+            for i in 0..s.project.shots.len() {
+                let mid = acc + s.project.shots[i].duration_s * 0.5
+                let frame = (mid * s.project.fps.to_f64()).to_u64()
+                cmds_str.push(" && ./target/bframe_studio_film --still renders/storyboard/shot-${i + 1}.png --at f$frame --set spp=16 --layout-size")
+                acc = acc + s.project.shots[i].duration_s
+            }
+            return start_render(mut s, move cmds, "Storyboard stills",
+                "SHELL:$cmds_str")
         }
         .PollRender => {
             let alive: Option<std.sys.Output> = try std.sys.Process.run(
