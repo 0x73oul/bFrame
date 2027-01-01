@@ -336,7 +336,8 @@ pub struct GlbInstance3D {
 priv fn glb_column(a: [f32], i: u64) -> V3 { v3(a[i],a[i+1],a[i+2]) }
 
 priv fn glb_local(node: GlbNode) -> Transform3D fails { Error } {
-    if node.skin is .Some(_) { fail err(ErrorKind.Io,"glTF: a skinned node needs a joint palette") }
+    // bFrame: skinned nodes load in bind pose (joint palette/animation
+    // sampling is future work); the mesh, materials and textures are real.
     if node.matrix is .Some(m) {
         if node.translation is .Some(_) || node.rotation is .Some(_) || node.scale is .Some(_) ||
             m.len()!=16 || m[3]!=0.0 || m[7]!=0.0 || m[11]!=0.0 || m[15]!=1.0 {

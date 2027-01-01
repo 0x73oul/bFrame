@@ -40,6 +40,10 @@ case "${1:-}" in
     shift
     exec bash "$ROOT/scripts/bframe-queue.sh" "$@"
     ;;
+  assets)
+    shift
+    exec bash "$ROOT/scripts/bframe-assets.sh" "$@"
+    ;;
   demo)
     shift
     film="bframe_nova"
