@@ -8,6 +8,7 @@ Binaries are gitignored; this README is the record.
 |---|---|---|---|---|
 | horse.glb | Horse (Ultimate Animated Animals) | Quaternius | CC0 1.0 | screenrove.com mirror of quaternius.com pack |
 | cat.glb | Cat | Quaternius | CC0 1.0 | poly.pizza/m/2f54vbV0In (mirror) |
+| husky/fox/stag/wolf/deer/cow.glb | Ultimate Animated Animals | Quaternius | CC0 1.0 | screenrove.com mirror |
 
 CC0 = public domain: commercial use, no attribution required (credited anyway).
 

@@ -12,6 +12,9 @@ fetch() { # name url
   curl -fL --max-time 120 -o "$ROOT/assets/models/$1" "$2"
 }
 fetch horse.glb "https://screenrove.com/assets/files/quaternius-animated-animals/horse-animated-animals-quaternius.glb"
+for m in husky fox stag wolf deer cow; do
+  fetch "$m.glb" "https://screenrove.com/assets/files/quaternius-animated-animals/$m-animated-animals-quaternius.glb"
+done
 fetch cat.glb "https://raw.githubusercontent.com/ivy00johns/petri-dish-of-madness/main/web/public/models/quaternius/cat.glb"
 mkdir -p "$ROOT/assets/hdri"
 if [[ -s "$ROOT/assets/hdri/sky.hdr" && "${FORCE:-0}" != 1 ]]; then

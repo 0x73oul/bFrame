@@ -88,6 +88,7 @@ fn chip(mut v: ui.View<Msg>, key: str, label: str, active: bool, move msg: Msg) 
         v.on_click(msg)
     }
 }
+fn model_ids2() -> Vec<str> { ["fox", "stag", "wolf", "deer", "cow"] }
 fn vec3s(a: str, b: str, c: str) -> Vec<str> { [a.clone(), b.clone(), c.clone()] }
 fn vec4s(a: str, b: str, c: str, d: str) -> Vec<str> {
     [a.clone(), b.clone(), c.clone(), d.clone()]
@@ -203,9 +204,12 @@ fn draw_sidebar(s: State, mut v: ui.View<Msg>) {
             index_of(vec3s("Nova Watch", "Oranges", "Aurora Headphones").view_of(), s.product),
             230.0, { i => Msg.Preset(i) })
         section(mut v, "s_models", "MODEL / ASSET LIBRARY")
-        seg(mut v, "models", ["Procedural", "Horse", "Cat"],
-            index_of(vec3s("none", "horse", "cat").view_of(), s.model), 230.0,
-            { i => Msg.SetModel(["none", "horse", "cat"][i].clone()) })
+        seg(mut v, "models", ["Procedural", "Horse", "Cat", "Dog"],
+            index_of(vec4s("none", "horse", "cat", "husky").view_of(), s.model), 230.0,
+            { i => Msg.SetModel(["none", "horse", "cat", "husky"][i].clone()) })
+        seg(mut v, "models2", ["Fox", "Stag", "Wolf", "Deer", "Cow"],
+            index_of(model_ids2().view_of(), s.model), 230.0,
+            { i => Msg.SetModel(["fox", "stag", "wolf", "deer", "cow"][i].clone()) })
         btn(mut v, "fetch_assets", "Download models (CC0)", false, .FetchAssets)
         section(mut v, "s_layers", "LAYERS / SHOTS")
         for i in 0..s.project.shots.len() {
