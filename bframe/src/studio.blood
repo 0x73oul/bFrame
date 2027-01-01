@@ -14,6 +14,7 @@ struct State {
     model: str = "none"
     model_tris: Vec<f32> = []
     insp_tab: u64 = 0
+    trim_base_s: f64 = 0.0
     path: str = "project.json"
     out_name: str = "nova.mp4"
     shot_ix: u64 = 1
@@ -39,6 +40,7 @@ enum Msg {
     PlayPause, Tick, PrevShot, NextShot
     Scrub(f32), SetDurF(f32), SetSppF(f32)
     SetModel(str), FetchAssets, SetInspTab(u64)
+    TrimStart(u64), TrimMove(u64, f32), TrimEnd
 }
 
 // ---------------------------------------------------------------- palette
@@ -303,7 +305,7 @@ fn draw_timeline(s: State, mut v: ui.View<Msg>) {
     v.col("timeline", ui.Box { w: .Fill, gap: 6.0, style: panel }) { mut v =>
         v.row("tl_head", ui.Box { w: .Fill, align: .Center, gap: 8.0 }) { mut v =>
             v.text("tl_title", "Timeline", st_text(mut v, 13.0, ui.FACE_SEMIBOLD, c_ink()))
-            v.text("tl_meta", "video · sound cues · ${fmt1(s.project.duration_s)}s",
+            v.text("tl_meta", "drag clip right edge to trim · ${fmt1(s.project.duration_s)}s",
                 st_text(mut v, 11.0, ui.FACE_REGULAR, c_muted()))
             v.space()
             v.text("tl_tc", timecode(s.playhead_s), st_text(mut v, 11.5, ui.FACE_SEMIBOLD, c_accent()))
@@ -321,12 +323,26 @@ fn draw_timeline(s: State, mut v: ui.View<Msg>) {
                             radius: 7.0, border: .Some(if selected { c_accent() } else { c_line() }), border_w: 1.0
                             pad: ui.Insets { left: 9.0, top: 7.0, right: 9.0, bottom: 7.0, specified: true }
                         })
-                        v.col_ix(i, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 46.0 }, gap: 2.0, style: seg }) { mut v =>
-                            v.text("seg_kind", "${i + 1} ${shot.kind} ◆",
-                                st_text(mut v, 11.5, ui.FACE_SEMIBOLD, if selected { c_bg() } else { c_ink() }))
-                            v.text("seg_head", shot.headline,
-                                st_text(mut v, 10.5, ui.FACE_REGULAR, if selected { c_bg() } else { c_muted() }))
-                            v.on_click(.PickShot(i))
+                        v.row_ix(i, ui.Box { w: .Fixed { pt: w }, h: .Fixed { pt: 46.0 }, style: seg }) { mut v =>
+                            v.col("seg_text", ui.Box { w: .Fill, gap: 2.0 }) { mut v =>
+                                v.text("seg_kind", "${i + 1} ${shot.kind} ◆",
+                                    st_text(mut v, 11.5, ui.FACE_SEMIBOLD, if selected { c_bg() } else { c_ink() }))
+                                v.text("seg_head", shot.headline,
+                                    st_text(mut v, 10.5, ui.FACE_REGULAR, if selected { c_bg() } else { c_muted() }))
+                                v.on_click(.PickShot(i))
+                            }
+                            let handle = v.style(ui.Style {
+                                bg: .Some(if selected { c_bg() } else { c_accent() })
+                                hover_bg: .Some(c_accent()), radius: 3.0
+                            })
+                            v.col("trim_handle", ui.Box { w: .Fixed { pt: 8.0 }, h: .Fill, style: handle }) { mut v =>
+                                v.on_drag({ ev => match ev.kind {
+                                    .Start => .Some(Msg.TrimStart(i))
+                                    .Move => .Some(Msg.TrimMove(i, ev.dx))
+                                    .End => .Some(Msg.TrimEnd)
+                                    .Cancel => .Some(Msg.TrimEnd)
+                                } })
+                            }
                         }
                     }
                 }
@@ -510,6 +526,26 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg>
 {
     match msg {
         .SetInspTab(i) => s.insp_tab = i
+        .TrimStart(i) => {
+            if i < s.project.shots.len() {
+                snapshot(mut s)
+                s.shot_ix = i
+                s.trim_base_s = s.project.shots[i].duration_s
+            }
+        }
+        .TrimMove(i, dx) => {
+            if i < s.project.shots.len() && !s.project.shots[i].locked {
+                let sec_per_pt = s.project.duration_s / 1380.0
+                let raw = s.trim_base_s + dx.to_f64() * sec_per_pt
+                let snapped = (raw * 10.0).round() / 10.0
+                s.project.shots[i].duration_s =
+                    if snapped < 0.5 { 0.5 } else if snapped > 8.0 { 8.0 } else { snapped }
+                retime(mut s)
+                s.dirty = true
+                s.status = "Trim shot ${i + 1}: ${fmt1(s.project.shots[i].duration_s)}s"
+            }
+        }
+        .TrimEnd => { s.status = "Timeline ${fmt1(s.project.duration_s)}s total" }
         .SetModel(id) => {
             s.model = id.clone()
             let asset = bloodframe.assets.find(id)
