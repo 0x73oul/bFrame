@@ -20,3 +20,4 @@ procedural shapes when a model file is missing.
 
 HDRI sky: `assets/hdri/sky.hdr` — Kloofendal 48d Partly Cloudy, Poly Haven, CC0.
 Directed films load it as daylight dome + sun disk when present.
+| helmet/boombox/lantern/bottle.glb | glTF Sample Assets (textured PBR) | Khronos | CC0 1.0 | github.com/KhronosGroup/glTF-Sample-Assets |

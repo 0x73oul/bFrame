@@ -238,6 +238,11 @@ pub fn generate_film_model_clip(p: bloodframe.director.Project, film_name: str,
         out.push("            if parts.len() == 0 { break }\n")
         out.push("            for part in parts { model_baked.push(part.clone()) }\n")
         out.push("            model_poses = k + 1\n        }\n    }\n")
+        out.push("    if model_poses == 0 {\n")
+        out.push("        let parts = try { bloodshot.load_gltf_file(mut g, \"${asset.path}\")? } catch { _ => [] }\n")
+        out.push("        if parts.len() > 0 {\n")
+        out.push("            for part in parts { model_baked.push(part.clone()) }\n")
+        out.push("            model_poses = 1\n        }\n    }\n")
     }
     out.push("    let sky = load_sky(mut g)\n")
     out.push("    let blank_mesh = g.add(bloodshot.Mesh3D.panel())\n")

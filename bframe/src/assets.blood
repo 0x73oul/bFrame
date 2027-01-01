@@ -52,6 +52,22 @@ pub fn catalog() -> Vec<Asset> {
             id: "cow", label: "Cow (gallop)", path: "assets/models/cow.glb"
             clip: "Gallop", scale: 0.85, y: -0.10, license: "CC0 Quaternius"
         },
+        Asset {
+            id: "helmet", label: "Helmet (textured)", path: "assets/models/helmet.glb"
+            clip: "", scale: 3.2, y: 0.45, license: "CC0 Khronos"
+        },
+        Asset {
+            id: "boombox", label: "BoomBox (textured)", path: "assets/models/boombox.glb"
+            clip: "", scale: 2.4, y: 0.35, license: "CC0 Khronos"
+        },
+        Asset {
+            id: "lantern", label: "Lantern (textured)", path: "assets/models/lantern.glb"
+            clip: "", scale: 2.0, y: 0.30, license: "CC0 Khronos"
+        },
+        Asset {
+            id: "bottle", label: "Bottle (textured)", path: "assets/models/bottle.glb"
+            clip: "", scale: 2.6, y: 0.30, license: "CC0 Khronos"
+        },
     ]
 }
 
@@ -64,7 +80,7 @@ pub fn find(id: str) -> Asset {
 
 test "assets: catalog has procedural + real models" {
     let c = catalog()
-    assert c.len() == 9
+    assert c.len() == 13
     assert find("horse").clip == "Gallop"
     assert find("nope").id == "none"
 }

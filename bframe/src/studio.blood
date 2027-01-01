@@ -220,6 +220,9 @@ fn draw_sidebar(s: State, mut v: ui.View<Msg>) {
         seg(mut v, "models2", ["Fox", "Stag", "Wolf", "Deer", "Cow"],
             index_of(model_ids2().view_of(), s.model), 230.0,
             { i => Msg.SetModel(["fox", "stag", "wolf", "deer", "cow"][i].clone()) })
+        seg(mut v, "models3", ["Helmet", "BoomBox", "Lantern", "Bottle"],
+            index_of(vec4s("helmet", "boombox", "lantern", "bottle").view_of(), s.model), 230.0,
+            { i => Msg.SetModel(["helmet", "boombox", "lantern", "bottle"][i].clone()) })
         seg(mut v, "clips", ["Idle", "Walk", "Gallop", "Eating", "Jump"],
             index_of(clip_ids().view_of(), s.clip), 230.0,
             { i => Msg.SetClip(clip_ids()[i].clone()) })
