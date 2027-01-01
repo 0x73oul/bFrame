@@ -197,8 +197,9 @@ pub fn glb_pose(mut g: Geometry3D, data: [u8], anim_name: str, t: f32)
             // pose); flat-factor fallback if anything is unsupported.
             let mat = if prim.material is .Some(mi) && mi < doc.materials.len() {
                 let cache = init_map_cache(doc.images.len())
+                let no_files: Vec<GltfFile> = []
                 let finished: Option<Material3D> = try {
-                    .Some(glb_finish(doc, bin, [].view_of(),
+                    .Some(glb_finish(doc, bin, no_files.view_of(),
                         gltfuri_single_primary(bin.len()),
                         GlbFinishSpec {
                             material: mi
