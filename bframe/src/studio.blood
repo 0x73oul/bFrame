@@ -88,6 +88,9 @@ fn chip(mut v: ui.View<Msg>, key: str, label: str, active: bool, move msg: Msg) 
     }
 }
 fn vec3s(a: str, b: str, c: str) -> Vec<str> { [a.clone(), b.clone(), c.clone()] }
+fn vec4s(a: str, b: str, c: str, d: str) -> Vec<str> {
+    [a.clone(), b.clone(), c.clone(), d.clone()]
+}
 fn index_of(labels: [str], value: str) -> u64 {
     for i in 0..labels.len() { if labels[i] == value { return i } }
     0
@@ -397,10 +400,27 @@ fn draw_timeline(s: State, mut v: ui.View<Msg>) {
     }
 }
 
+fn script_lines(s: State) -> Vec<str> {
+    let source = film_source(s)
+    let out: Vec<str> = []
+    let start = 0u64
+    let bytes = std.bytes.of_str(source)
+    for i in 0..bytes.len() {
+        if bytes[i] == 10 {
+            if out.len() < 220 {
+                out.push(source[start..i].clone())
+            }
+            start = i + 1
+        }
+    }
+    out.push("… (${source.len()} bytes total — Write film code for full file)")
+    out
+}
+
 fn draw_inspector(s: State, mut v: ui.View<Msg>) {
     let panel = st_panel(mut v, c_panel())
     v.col("inspector", ui.Box { w: .Fixed { pt: 296.0 }, h: .Fill, gap: 9.0, style: panel }) { mut v =>
-        ui.kit.tabs(mut v, "insp_tabs", vec3s("Shot", "Camera", "Style").view_of(),
+        ui.kit.tabs(mut v, "insp_tabs", vec4s("Shot", "Camera", "Style", "Script").view_of(),
             s.insp_tab, .Pill, ui.tokens.Theme.Dark, { i => Msg.SetInspTab(i) })
         if s.shot_ix >= s.project.shots.len() {
             v.text("none", "Select a shot", st_text(mut v, 12.5, ui.FACE_REGULAR, c_muted()))
@@ -445,6 +465,19 @@ fn draw_inspector(s: State, mut v: ui.View<Msg>) {
             }
             v.text("acc_hex", s.project.accent, st_text(mut v, 11.5, ui.FACE_REGULAR, c_muted()))
         }
+        }
+        if s.insp_tab == 3 {
+            section(mut v, "s_script", "GENERATED FILM SCRIPT")
+            v.scroll("script_scroll", ui.Box { w: .Fill, h: .Fixed { pt: 420.0 } }) { mut v =>
+                v.col("script_lines", ui.Box { w: .Fill, gap: 1.0 }) { mut v =>
+                    let lines = script_lines(s)
+                    for i in 0..lines.len() {
+                        v.text("line_$i", lines[i],
+                            st_text(mut v, 10.0, ui.FACE_REGULAR, c_muted()))
+                    }
+                }
+            }
+            btn(mut v, "script_write", "Write film code", false, .Bridge)
         }
         section(mut v, "s_dur", "DURATION")
         v.row("dur_row", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
