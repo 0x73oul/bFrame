@@ -12,6 +12,7 @@ struct State {
     brief: str = "Time, perfected"
     product: str = "Nova Watch"
     model: str = "none"
+    model_tris: Vec<f32> = []
     path: str = "project.json"
     out_name: str = "nova.mp4"
     shot_ix: u64 = 1
@@ -254,9 +255,15 @@ fn draw_center(s: State, mut v: ui.View<Msg>) {
             }
             v.stack("viewport", ui.Box { w: .Fixed { pt: 820.0 }, h: .Fixed { pt: 461.0 } }) { mut v =>
                 let kind = shot.kind.clone()
-                let prof = profile.clone()
+                let tris = s.model_tris.clone()
+                let prof = if tris.len() > 0 { "model" } else { profile.clone() }
                 v.canvas("preview_canvas", ui.Size { w: 820.0, h: 461.0 },
-                    { mut c, _t => bloodframe.studio_preview.paint(mut c, 820.0, 461.0, kind, prof, local) })
+                    { mut c, _t =>
+                        bloodframe.studio_preview.paint(mut c, 820.0, 461.0, kind, prof, local)
+                        if tris.len() > 0 {
+                            bloodframe.model_preview.paint(mut c, 820.0, 461.0, tris.view_of(), local)
+                        }
+                    })
                 v.col("headline_box", ui.Box { w: .Fill, h: .Fill, justify: .End, align: .Center,
                     pad: ui.Insets { left: 0.0, top: 0.0, right: 0.0, bottom: 34.0, specified: true } }) { mut v =>
                     v.text("headline", shot.headline, st_text(mut v, 27.0, ui.FACE_SEMIBOLD, c_ink()))
@@ -504,6 +511,8 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg>
         .SetModel(id) => {
             s.model = id.clone()
             let asset = bloodframe.assets.find(id)
+            s.model_tris = if asset.path == "" { [] }
+                else { bloodframe.model_preview.load(asset.path) }
             s.status = if id == "none" { "Hero: procedural profile" }
                 else { "Hero model: ${asset.label} (${asset.license}) — Preview renders it" }
         }
