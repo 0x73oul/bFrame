@@ -13,6 +13,7 @@ struct State {
     product: str = "Nova Watch"
     model: str = "none"
     model_tris: Vec<f32> = []
+    insp_tab: u64 = 0
     path: str = "project.json"
     out_name: str = "nova.mp4"
     shot_ix: u64 = 1
@@ -37,7 +38,7 @@ enum Msg {
     RenderPreview, RenderFinal, RenderStill, PollRender
     PlayPause, Tick, PrevShot, NextShot
     Scrub(f32), SetDurF(f32), SetSppF(f32)
-    SetModel(str), FetchAssets
+    SetModel(str), FetchAssets, SetInspTab(u64)
 }
 
 // ---------------------------------------------------------------- palette
@@ -78,6 +79,15 @@ fn chip(mut v: ui.View<Msg>, key: str, label: str, active: bool, move msg: Msg) 
         v.text("label", label, st_text(mut v, 11.5, ui.FACE_SEMIBOLD, if active { c_bg() } else { c_muted() }))
         v.on_click(msg)
     }
+}
+fn vec3s(a: str, b: str, c: str) -> Vec<str> { [a, b, c] }
+fn index_of(labels: [str], value: str) -> u64 {
+    for i in 0..labels.len() { if labels[i] == value { return i } }
+    0
+}
+fn seg(mut v: ui.View<Msg>, key: str, labels: Vec<str>, active: u64, width: f32,
+       pick: |u64| -> Msg) {
+    ui.kit.segments(mut v, key, labels.view_of(), active, width, ui.tokens.Theme.Dark, pick)
 }
 fn field(mut v: ui.View<Msg>, key: str, label: str, value: str, send: |move str| -> Msg) {
     let spec = ui.FieldSpec {
@@ -177,16 +187,13 @@ fn draw_sidebar(s: State, mut v: ui.View<Msg>) {
         field(mut v, "f_product", "Product", s.product, { move t => Msg.ProductChanged(t) })
         field(mut v, "f_brief", "Brief", s.brief, { move t => Msg.BriefChanged(t) })
         btn(mut v, "direct", "Direct film", true, .Direct)
-        v.row("presets", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-            for i in 0..3 {
-                let (_, product) = preset(i)
-                chip(mut v, "preset_$i", product, s.product == product, .Preset(i))
-            }
-        }
+        seg(mut v, "presets", ["Nova Watch", "Oranges", "Aurora"],
+            index_of(vec3s("Nova Watch", "Oranges", "Aurora Headphones").view_of(), s.product),
+            230.0, { i => Msg.Preset(i) })
         section(mut v, "s_models", "MODEL / ASSET LIBRARY")
-        for asset in bloodframe.assets.catalog() {
-            chip(mut v, "model_${asset.id}", asset.label, s.model == asset.id, .SetModel(asset.id.clone()))
-        }
+        seg(mut v, "models", ["Procedural", "Horse", "Cat"],
+            index_of(vec3s("none", "horse", "cat").view_of(), s.model), 230.0,
+            { i => Msg.SetModel(["none", "horse", "cat"][i].clone()) })
         btn(mut v, "fetch_assets", "Download models (CC0)", false, .FetchAssets)
         section(mut v, "s_layers", "LAYERS / SHOTS")
         for i in 0..s.project.shots.len() {
@@ -211,18 +218,16 @@ fn draw_sidebar(s: State, mut v: ui.View<Msg>) {
         }
         btn(mut v, "add_shot", "+ Add shot", false, .AddShot)
         section(mut v, "s_format", "FORMAT")
-        v.row("formats", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-            chip(mut v, "fmt_land", "16:9", s.project.width == 1920, .SetFormat(1920, 1080))
-            chip(mut v, "fmt_port", "9:16", s.project.width == 1080 && s.project.height == 1920, .SetFormat(1080, 1920))
-            chip(mut v, "fmt_sq", "1:1", s.project.width == 1080 && s.project.height == 1080, .SetFormat(1080, 1080))
-            chip(mut v, "fmt_hd", "720p", s.project.width == 1280, .SetFormat(1280, 720))
-        }
-        v.row("fps_row", ui.Box { w: .Fill, gap: 6.0, align: .Center }) { mut v =>
-            v.text("l_fps", "FPS", st_text(mut v, 11.5, ui.FACE_REGULAR, c_muted()))
-            chip(mut v, "fps24", "24", s.project.fps == 24, .SetFps(24))
-            chip(mut v, "fps30", "30", s.project.fps == 30, .SetFps(30))
-            chip(mut v, "fps60", "60", s.project.fps == 60, .SetFps(60))
-        }
+        seg(mut v, "formats", ["16:9", "9:16", "1:1", "720p"],
+            if s.project.width == 1920 { 0 } else if s.project.height == 1920 { 1 }
+            else if s.project.width == 1080 { 2 } else { 3 }, 230.0,
+            { i => match i {
+                1 => Msg.SetFormat(1080, 1920), 2 => Msg.SetFormat(1080, 1080)
+                3 => Msg.SetFormat(1280, 720), _ => Msg.SetFormat(1920, 1080)
+            } })
+        seg(mut v, "fps", ["24 fps", "30 fps", "60 fps"],
+            if s.project.fps == 24 { 0 } else if s.project.fps == 60 { 2 } else { 1 },
+            230.0, { i => Msg.SetFps([24u64, 30, 60][i]) })
         section(mut v, "s_render", "RENDER")
         field(mut v, "f_out", "Output", s.out_name, { move t => Msg.OutChanged(t) })
         v.row("spp_row", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
@@ -354,7 +359,8 @@ fn draw_timeline(s: State, mut v: ui.View<Msg>) {
 fn draw_inspector(s: State, mut v: ui.View<Msg>) {
     let panel = st_panel(mut v, c_panel())
     v.col("inspector", ui.Box { w: .Fixed { pt: 296.0 }, h: .Fill, gap: 9.0, style: panel }) { mut v =>
-        section(mut v, "s_insp", "DESIGN")
+        ui.kit.tabs(mut v, "insp_tabs", vec3s("Shot", "Camera", "Style").view_of(),
+            s.insp_tab, .Pill, ui.tokens.Theme.Dark, { i => Msg.SetInspTab(i) })
         if s.shot_ix >= s.project.shots.len() {
             v.text("none", "Select a shot", st_text(mut v, 12.5, ui.FACE_REGULAR, c_muted()))
             return
@@ -362,29 +368,23 @@ fn draw_inspector(s: State, mut v: ui.View<Msg>) {
         let shot = s.project.shots[s.shot_ix]
         v.text("shot_id", "${s.shot_ix + 1} · ${shot.id}", st_text(mut v, 14.0, ui.FACE_SEMIBOLD, c_ink()))
         field(mut v, "f_headline", "Headline", shot.headline, { move t => Msg.HeadlineChanged(t) })
+        if s.insp_tab == 0 {
         section(mut v, "s_kind", "KIND")
-        v.row("kinds", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-            let ks = kinds()
-            for i in 0..3 { chip(mut v, "kind_$i", ks[i], shot.kind == ks[i], .SetKind(ks[i].clone())) }
+        seg(mut v, "kinds", kinds(), index_of(kinds().view_of(), shot.kind), 268.0,
+            { i => Msg.SetKind(kinds()[i].clone()) })
         }
-        v.row("kinds2", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-            let ks = kinds()
-            for i in 3..6 { chip(mut v, "kind_$i", ks[i], shot.kind == ks[i], .SetKind(ks[i].clone())) }
-        }
+        if s.insp_tab == 1 {
         section(mut v, "s_camera", "CAMERA")
-        v.row("cams", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-            let cs = cameras()
-            for i in 0..3 { chip(mut v, "cam_$i", cs[i], shot.camera == cs[i], .SetCamera(cs[i].clone())) }
+        seg(mut v, "cams", cameras(), index_of(cameras().view_of(), shot.camera), 268.0,
+            { i => Msg.SetCamera(cameras()[i].clone()) })
         }
-        v.row("cams2", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-            let cs = cameras()
-            for i in 3..6 { chip(mut v, "cam_$i", cs[i], shot.camera == cs[i], .SetCamera(cs[i].clone())) }
-        }
+        if s.insp_tab == 0 {
         section(mut v, "s_trans", "TRANSITION IN")
-        v.row("trans", ui.Box { w: .Fill, gap: 6.0 }) { mut v =>
-            let ts = transitions()
-            for i in 0..ts.len() { chip(mut v, "tr_$i", ts[i], shot.transition_in == ts[i], .SetTransition(ts[i].clone())) }
+        seg(mut v, "trans", transitions(),
+            index_of(transitions().view_of(), shot.transition_in), 268.0,
+            { i => Msg.SetTransition(transitions()[i].clone()) })
         }
+        if s.insp_tab == 2 {
         section(mut v, "s_accent", "ACCENT")
         v.row("accents", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
             let cols = accents()
@@ -393,6 +393,7 @@ fn draw_inspector(s: State, mut v: ui.View<Msg>) {
                 chip(mut v, "acc_$i", if active { "●" } else { "○" }, active, .SetAccent(cols[i].clone()))
             }
             v.text("acc_hex", s.project.accent, st_text(mut v, 11.5, ui.FACE_REGULAR, c_muted()))
+        }
         }
         section(mut v, "s_dur", "DURATION")
         v.row("dur_row", ui.Box { w: .Fill, gap: 8.0, align: .Center }) { mut v =>
@@ -508,6 +509,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg>
     needs { std.sys.Fs, std.sys.Process, std.sys.Env }
 {
     match msg {
+        .SetInspTab(i) => s.insp_tab = i
         .SetModel(id) => {
             s.model = id.clone()
             let asset = bloodframe.assets.find(id)
