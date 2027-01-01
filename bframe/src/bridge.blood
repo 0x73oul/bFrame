@@ -5,6 +5,22 @@ namespace bloodframe.bridge
 // audio), so directed projects render through the full engine:
 // path tracing/compositing/mastering instead of the bFrame rasterizer.
 
+fn hex_digit(c: u8) -> f64 {
+    if c >= 48 && c <= 57 { (c - 48).to_f64() }
+    else if c >= 97 && c <= 102 { (c - 87).to_f64() }
+    else if c >= 65 && c <= 70 { (c - 55).to_f64() }
+    else { 0.0 }
+}
+fn hex_chan(bytes: [u8], at: u64) -> f64 {
+    if at + 1 >= bytes.len() { return 0.5 }
+    let v = (hex_digit(bytes[at]) * 16.0 + hex_digit(bytes[at + 1])) / 255.0
+    v * v
+}
+fn accent_rgb(hex: str) -> (f64, f64, f64) {
+    let bytes = std.bytes.of_str(hex)
+    (hex_chan(bytes.view_of(), 1), hex_chan(bytes.view_of(), 3), hex_chan(bytes.view_of(), 5))
+}
+
 fn esc(s: str) -> str {
     let bytes: Vec<u8> = []
     let b = std.bytes.of_str(s)
@@ -126,8 +142,9 @@ pub fn generate_film_model_clip(p: bloodframe.director.Project, film_name: str,
     out.push("            albedo: vec3(0.028, 0.034, 0.05), roughness: 0.7\n        })\n")
     out.push("        let up = vec3(0.0, 1.0, 0.0)\n")
     out.push("        let target = vec3(0.0, 0.6, 0.0)\n")
-    out.push("        s.area_light(r.card_id, vec3(-2.85, 4.1, 2.45), target, up, 2.9, 3.85, vec3(159.0, 146.0, 116.0))\n")
-    out.push("        s.area_light(r.card_id, vec3(2.89, 3.38, -1.09), target, up, 0.83, 3.43, vec3(91.0, 105.0, 128.0))\n")
+    let (ar, ag, ab) = accent_rgb(p.accent)
+    out.push("        s.area_light(r.card_id, vec3(-2.85, 4.1, 2.45), target, up, 2.9, 3.85, vec3(${159.0 * (0.45 + ar)}f32, ${146.0 * (0.45 + ag)}f32, ${116.0 * (0.45 + ab)}f32))\n")
+    out.push("        s.area_light(r.card_id, vec3(2.89, 3.38, -1.09), target, up, 0.83, 3.43, vec3(${91.0 * (0.35 + ar * 1.4)}f32, ${105.0 * (0.35 + ag * 1.4)}f32, ${128.0 * (0.35 + ab * 1.4)}f32))\n")
     out.push("}\n\n")
     out.push("impl bloodshot.Painter for Film {\n")
     out.push("    fn draw(r: Film, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut v: ui.View<bloodshot.PreviewMsg>) {\n")

@@ -151,8 +151,8 @@ priv fn expose(r: Film, mut s: bloodshot.Scene3D, shot: u64, local: f32, shutter
         })
         let up = vec3(0.0, 1.0, 0.0)
         let target = vec3(0.0, 0.6, 0.0)
-        s.area_light(r.card_id, vec3(-2.85, 4.1, 2.45), target, up, 2.9, 3.85, vec3(159.0, 146.0, 116.0))
-        s.area_light(r.card_id, vec3(2.89, 3.38, -1.09), target, up, 0.83, 3.43, vec3(91.0, 105.0, 128.0))
+        s.area_light(r.card_id, vec3(-2.85, 4.1, 2.45), target, up, 2.9, 3.85, vec3(203.16116493656287f32, 137.64134563629372f32, 62.234602076124574f32))
+        s.area_light(r.card_id, vec3(2.89, 3.38, -1.09), target, up, 0.83, 3.43, vec3(137.3044805843906f32, 109.18409457900808f32, 60.30173010380622f32))
 }
 
 impl bloodshot.Painter for Film {
