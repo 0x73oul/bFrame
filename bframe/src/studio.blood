@@ -80,7 +80,7 @@ fn chip(mut v: ui.View<Msg>, key: str, label: str, active: bool, move msg: Msg) 
         v.on_click(msg)
     }
 }
-fn vec3s(a: str, b: str, c: str) -> Vec<str> { [a, b, c] }
+fn vec3s(a: str, b: str, c: str) -> Vec<str> { [a.clone(), b.clone(), c.clone()] }
 fn index_of(labels: [str], value: str) -> u64 {
     for i in 0..labels.len() { if labels[i] == value { return i } }
     0
