@@ -27,3 +27,4 @@ src/examples/flagship/bframe_studio_film.blood
 renders/
 src/examples/flagship/bframe_agent_film.blood
 assets/models/*.glb
+assets/hdri/*.hdr

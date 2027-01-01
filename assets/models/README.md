@@ -16,3 +16,6 @@ textures. Skinned models currently load in **bind pose**; joint-palette
 animation sampling (gallop/idle clips inside the files) is future work.
 Films animate the whole model (bob/pitch) meanwhile and fall back to
 procedural shapes when a model file is missing.
+
+HDRI sky: `assets/hdri/sky.hdr` — Kloofendal 48d Partly Cloudy, Poly Haven, CC0.
+Directed films load it as daylight dome + sun disk when present.

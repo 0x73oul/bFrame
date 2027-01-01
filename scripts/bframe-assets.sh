@@ -13,5 +13,13 @@ fetch() { # name url
 }
 fetch horse.glb "https://screenrove.com/assets/files/quaternius-animated-animals/horse-animated-animals-quaternius.glb"
 fetch cat.glb "https://raw.githubusercontent.com/ivy00johns/petri-dish-of-madness/main/web/public/models/quaternius/cat.glb"
-ls -la "$ROOT/assets/models"
+mkdir -p "$ROOT/assets/hdri"
+if [[ -s "$ROOT/assets/hdri/sky.hdr" && "${FORCE:-0}" != 1 ]]; then
+  echo "assets: sky.hdr present (FORCE=1 to refetch)"
+else
+  echo "assets: downloading sky.hdr (Poly Haven CC0)"
+  curl -fL --max-time 120 -o "$ROOT/assets/hdri/sky.hdr" \
+    "https://dl.polyhaven.org/file/ph-assets/HDRIs/hdr/1k/kloofendal_48d_partly_cloudy_1k.hdr"
+fi
+ls -la "$ROOT/assets/models" "$ROOT/assets/hdri"
 echo "assets: done. Models are CC0 (Quaternius); see assets/models/README.md"
