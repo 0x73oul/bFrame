@@ -19,6 +19,8 @@ struct State {
     drag_consumed: f32 = 0.0
     key_ix: u64 = 0
     clip: str = "Gallop"
+    scene_mode: bool = false
+    scene_prompt: str = "a cat rides a horse into the sea, storm, 20 seconds"
     path: str = "project.json"
     out_name: str = "nova.mp4"
     shot_ix: u64 = 1
@@ -48,6 +50,7 @@ enum Msg {
     ReorderStart(u64), ReorderMove(f32), ReorderEnd
     PickKey(u64, u64), SetKeyAngle(f32), SetKeyDist(f32), ClearKeys
     RenderStoryboard, SetClip(str)
+    ScenePromptChanged(str), DirectScene
 }
 
 // ---------------------------------------------------------------- palette
@@ -198,6 +201,10 @@ fn draw_sidebar(s: State, mut v: ui.View<Msg>) {
     let panel = st_panel(mut v, c_panel())
     v.scroll("sidebar", ui.Box { w: .Fixed { pt: 258.0 }, h: .Fill, style: panel }) { mut v =>
       v.col("sidebar_inner", ui.Box { w: .Fill, gap: 9.0 }) { mut v =>
+        section(mut v, "s_scene", "PROMPT TO SCENE")
+        field(mut v, "f_scene", "Describe a scene", s.scene_prompt,
+            { move t => Msg.ScenePromptChanged(t) })
+        btn(mut v, "direct_scene", "Direct scene + preview", true, .DirectScene)
         section(mut v, "s_brief", "BRIEF")
         field(mut v, "f_product", "Product", s.product, { move t => Msg.ProductChanged(t) })
         field(mut v, "f_brief", "Brief", s.brief, { move t => Msg.BriefChanged(t) })
@@ -610,6 +617,9 @@ fn read_file(path: str) -> Option<str> needs { std.sys.Fs } {
     .None
 }
 fn film_source(s: State) -> str {
+    if s.scene_mode {
+        return bloodframe.bridge.generate_scene(s.scene_prompt, "bframe_studio_film")
+    }
     if s.model != "none" {
         return bloodframe.bridge.generate_film_model_clip(s.project, "bframe_studio_film", s.model, s.clip)
     }
@@ -702,6 +712,22 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg>
             }
         }
         .ReorderEnd => { s.status = "Order updated — Undo restores" }
+        .ScenePromptChanged(t) => s.scene_prompt = t
+        .DirectScene => {
+            s.scene_mode = true
+            let spec = bloodframe.scene_prompt.parse(s.scene_prompt)
+            s.model = spec.hero.clone()
+            s.clip = spec.clip.clone()
+            let asset = bloodframe.assets.find(spec.hero)
+            s.model_tris = bloodframe.model_preview.load(asset.path)
+            let source = bloodframe.bridge.generate_scene(s.scene_prompt, "bframe_studio_film")
+            if write_file("src/examples/flagship/bframe_studio_film.blood", source) {
+                s.status = "Scene directed: ${spec.hero} ${spec.clip}${if spec.rider != "" { " + rider ${spec.rider}" } else { "" }} — rendering preview"
+                return start_render(mut s, move cmds, "Scene preview",
+                    "SHELL:./target/bframe_studio_film --preview-args 2>/dev/null; ./target/bframe_studio_film --set spp=8 --set bounces=3 --set denoise=1 --layout-size --fps 30 -o scene.mp4")
+            }
+            s.status = "Scene failed: launch studio from repo root"
+        }
         .SetClip(c) => {
             s.clip = c.clone()
             s.status = "Animation clip: $c"
@@ -770,6 +796,7 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg>
             s.status = "Directed: ${s.product} — ${s.brief}"
         }
         .Direct => {
+            s.scene_mode = false
             snapshot(mut s)
             let dur = if s.project.duration_s >= 3.0 { s.project.duration_s } else { 15.0 }
             s.project = bloodframe.director.direct(s.brief, s.product, dur)

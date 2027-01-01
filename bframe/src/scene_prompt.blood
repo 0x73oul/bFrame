@@ -1,0 +1,121 @@
+namespace bloodframe.scene_prompt
+
+// Prompt-to-scene: parse a plain-language scene description into a
+// directed scene spec. Deterministic keyword grammar (no LLM needed):
+// models, rider, clip, environment, mood, duration.
+
+pub struct SceneSpec {
+    pub hero: str = "horse"
+    pub rider: str = ""
+    pub clip: str = "Gallop"
+    pub sea: bool = false
+    pub storm: f32 = 0.0
+    pub night: bool = false
+    pub duration_s: f64 = 20.0
+    pub title: str = ""
+}
+
+fn has(text: str, word: str) -> bool {
+    let h = std.bytes.of_str(text)
+    let n = std.bytes.of_str(word)
+    if n.len() == 0 || n.len() > h.len() { return false }
+    for i in 0..(h.len() - n.len() + 1) {
+        let ok = true
+        for j in 0..n.len() {
+            let a = h[i + j]
+            let b = n[j]
+            let la = if a >= 65 && a <= 90 { a + 32 } else { a }
+            if la != b { ok = false }
+        }
+        if ok { return true }
+    }
+    false
+}
+
+fn model_in(text: str) -> str {
+    if has(text, "horse") { return "horse" }
+    if has(text, "cat") { return "cat" }
+    if has(text, "dog") || has(text, "husky") { return "husky" }
+    if has(text, "fox") { return "fox" }
+    if has(text, "stag") { return "stag" }
+    if has(text, "wolf") { return "wolf" }
+    if has(text, "deer") { return "deer" }
+    if has(text, "cow") { return "cow" }
+    ""
+}
+
+pub fn parse(prompt: str) -> SceneSpec {
+    let spec = SceneSpec { title: prompt.clone() }
+    // Rider pattern: "<rider> rides/riding/on a <hero>".
+    let hero = model_in(prompt)
+    if hero != "" { spec.hero = hero }
+    if has(prompt, "rides") || has(prompt, "riding") || has(prompt, "on a") {
+        // Rider is the other animal mentioned, if any.
+        for id in ["cat", "husky", "fox", "wolf", "deer", "stag", "cow", "horse"] {
+            let word = if id == "husky" { "dog" } else { id }
+            if id != spec.hero && has(prompt, word) {
+                spec.rider = id.clone()
+                break
+            }
+        }
+        // "cat rides a horse": hero is the mount, not first mention.
+        if has(prompt, "horse") && spec.rider != "" && spec.rider != "horse" {
+            spec.hero = "horse"
+        }
+    }
+    if has(prompt, "sea") || has(prompt, "ocean") || has(prompt, "waves")
+        || has(prompt, "beach") || has(prompt, "water") {
+        spec.sea = true
+    }
+    if has(prompt, "storm") || has(prompt, "thunder") || has(prompt, "rain")
+        || has(prompt, "lightning") {
+        spec.storm = 1.0
+        spec.sea = true
+    }
+    if has(prompt, "night") || has(prompt, "moon") || has(prompt, "dark") {
+        spec.night = true
+    }
+    if has(prompt, "idle") || has(prompt, "standing") || has(prompt, "still") {
+        spec.clip = "Idle"
+    } else if has(prompt, "walk") || has(prompt, "walking") {
+        spec.clip = "Walk"
+    } else if has(prompt, "eat") || has(prompt, "grazing") {
+        spec.clip = "Eating"
+    } else if has(prompt, "jump") || has(prompt, "leap") {
+        spec.clip = "Jump"
+    } else if has(prompt, "run") || has(prompt, "gallop") || has(prompt, "rides")
+        || has(prompt, "riding") || has(prompt, "chase") {
+        spec.clip = "Gallop"
+    }
+    // Duration: "<n> second" / "<n>s".
+    let bytes = std.bytes.of_str(prompt)
+    for i in 0..bytes.len() {
+        if bytes[i] >= 49 && bytes[i] <= 57 {
+            let n = (bytes[i] - 48).to_f64()
+            let m = if i + 1 < bytes.len() && bytes[i + 1] >= 48 && bytes[i + 1] <= 57 {
+                n * 10.0 + (bytes[i + 1] - 48).to_f64()
+            } else { n }
+            if m >= 4.0 && m <= 60.0 { spec.duration_s = m }
+            break
+        }
+    }
+    spec
+}
+
+test "prompt parses cat storm scene" {
+    let s = parse("a cat rides a horse into the middle of the sea and there is a storm, 20 seconds")
+    assert s.hero == "horse"
+    assert s.rider == "cat"
+    assert s.sea
+    assert s.storm == 1.0
+    assert s.duration_s == 20.0
+    assert s.clip == "Gallop"
+}
+
+test "prompt parses fox night walk" {
+    let s = parse("a fox walking at night")
+    assert s.hero == "fox"
+    assert s.night
+    assert s.clip == "Walk"
+    assert !s.sea
+}

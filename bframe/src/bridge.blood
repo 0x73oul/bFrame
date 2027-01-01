@@ -558,3 +558,54 @@ test "variant axes generate distinct films" {
     assert b.contains("Own every second")
     assert b.contains("$449")
 }
+
+fn replace_all(text: str, from: str, to: str) -> str {
+    let out: Vec<u8> = []
+    let h = std.bytes.of_str(text)
+    let n = std.bytes.of_str(from)
+    let tb = std.bytes.of_str(to)
+    let i = 0u64
+    while i < h.len() {
+        let matched = i + n.len() <= h.len()
+        if matched {
+            for j in 0..n.len() { if h[i + j] != n[j] { matched = false } }
+        }
+        if matched {
+            for j in 0..tb.len() { out.push(tb[j]) }
+            i = i + n.len()
+        } else {
+            out.push(h[i])
+            i = i + 1
+        }
+    }
+    let text_out: Option<str> = try std.text.from_utf8_slice(out[..])
+    if text_out is .Some(t) { t } else { text.clone() }
+}
+
+/// Prompt-to-scene: parse a description and generate a scene film
+/// (hero model + optional rider, sea/storm/night, clip, duration).
+pub fn generate_scene(prompt: str, film_name: str) -> str {
+    let spec = bloodframe.scene_prompt.parse(prompt)
+    let hero = bloodframe.assets.find(spec.hero)
+    let rider_path = if spec.rider == "" { "assets/models/none.glb" }
+        else { bloodframe.assets.find(spec.rider).path }
+    let title = if spec.title.len() > 48 { spec.title[0..48].clone() } else { spec.title.clone() }
+    let shot_ns = (spec.duration_s / 5.0 * 1000000000.0).to_u64()
+    let out = bloodframe.scene_template.template()
+    let out = replace_all(out, "__FILM__", film_name)
+    let out = replace_all(out, "__HERO_PATH__", hero.path)
+    let out = replace_all(out, "__RIDER_PATH__", rider_path)
+    let out = replace_all(out, "__CLIP__", spec.clip)
+    let out = replace_all(out, "__SHOT_NS__", "$shot_ns")
+    let out = replace_all(out, "__STORM__", if spec.storm > 0.0 { "1.0" } else { "0.0" })
+    let out = replace_all(out, "__NIGHT__", if spec.night { "1.0" } else { "0.0" })
+    let out = replace_all(out, "__SEA__", if spec.sea { "1.0" } else { "0.0" })
+    replace_all(out, "__TITLE__", esc(title))
+}
+
+test "scene prompt generates film" {
+    let source = generate_scene("a fox walking at night, 10 seconds", "bframe_scene")
+    assert source.contains("fox.glb")
+    assert source.contains("Walk")
+    assert source.contains("2000000000")
+}
