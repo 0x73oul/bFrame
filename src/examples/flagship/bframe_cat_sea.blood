@@ -39,13 +39,13 @@ pub struct Film {
     // Real glTF models (assets/models/, CC0 Quaternius), bind pose.
     // horse_n == 0 means the file was missing: procedural fallback.
     priv horse_n: u64
-    priv horse_mesh: [bloodshot.MeshId; 8]
+    priv horse_poses: u64
+    priv horse_mesh: [bloodshot.MeshId; 96]
     priv horse_mat: [bloodshot.Material3D; 8]
-    priv horse_world: [bloodshot.Transform3D; 8]
     priv cat_n: u64
-    priv cat_mesh: [bloodshot.MeshId; 8]
+    priv cat_poses: u64
+    priv cat_mesh: [bloodshot.MeshId; 48]
     priv cat_mat: [bloodshot.Material3D; 8]
-    priv cat_world: [bloodshot.Transform3D; 8]
 }
 
 priv fn shot_headline(ix: u64) -> str {
@@ -111,21 +111,27 @@ priv fn expose(r: Film, mut s: bloodshot.Scene3D, shot: u64, local: f32, shutter
         let bob = std.f32.sin(gallop) * 0.07
         let pitch = std.f32.sin(gallop + 0.6) * 0.045
         let place = bloodshot.Transform3D {
-            x: vec3(0.42, 0.0, 0.0)
-            y: vec3(0.0, 0.42 * std.f32.cos(pitch), 0.42 * std.f32.sin(pitch))
-            z: vec3(0.0, -0.42 * std.f32.sin(pitch), 0.42 * std.f32.cos(pitch))
+            x: vec3(0.85, 0.0, 0.0)
+            y: vec3(0.0, 0.85 * std.f32.cos(pitch), 0.85 * std.f32.sin(pitch))
+            z: vec3(0.0, -0.85 * std.f32.sin(pitch), 0.85 * std.f32.cos(pitch))
             origin: vec3(0.0, bob - 0.10, -0.35)
         }
+        let pose = if r.horse_poses > 1 {
+            ((t * 2.2) % 1.0 * r.horse_poses.to_f32()).to_u64() % r.horse_poses
+        } else { 0 }
         for i in 0..r.horse_n {
-            s.instance(r.horse_mesh[i], place.compose(r.horse_world[i]), r.horse_mat[i])
+            s.instance(r.horse_mesh[pose * 8 + i], place, r.horse_mat[i].clone())
         }
         if r.cat_n > 0 {
             let cat_place = bloodshot.Transform3D {
-                x: vec3(0.30, 0.0, 0.0), y: vec3(0.0, 0.30, 0.0), z: vec3(0.0, 0.0, 0.30)
+                x: vec3(0.55, 0.0, 0.0), y: vec3(0.0, 0.55, 0.0), z: vec3(0.0, 0.0, 0.55)
                 origin: vec3(0.0, 1.78 + bob, -0.15)
             }
+            let cpose = if r.cat_poses > 1 {
+                ((t * 0.5) % 1.0 * r.cat_poses.to_f32()).to_u64() % r.cat_poses
+            } else { 0 }
             for i in 0..r.cat_n {
-                s.instance(r.cat_mesh[i], cat_place.compose(r.cat_world[i]), r.cat_mat[i])
+                s.instance(r.cat_mesh[cpose * 8 + i], cat_place, r.cat_mat[i].clone())
             }
         }
     } else {
@@ -225,9 +231,14 @@ impl bloodshot.Painter for Film {
     }
 }
 
-priv fn part_meshes(parts: [bloodshot.GlbInstance3D], blank: bloodshot.MeshId) -> [bloodshot.MeshId; 8] {
-    let out: [bloodshot.MeshId; 8] = [blank, blank, blank, blank, blank, blank, blank, blank]
-    for i in 0..parts.len() { if i < 8 { out[i] = parts[i].part.mesh } }
+priv fn part_meshes96(parts: [bloodshot.GlbInstance3D], blank: bloodshot.MeshId) -> [bloodshot.MeshId; 96] {
+    let out: [bloodshot.MeshId; 96] = [blank; 96]
+    for i in 0..parts.len() { if i < 96 { out[i] = parts[i].part.mesh } }
+    out
+}
+priv fn part_meshes48(parts: [bloodshot.GlbInstance3D], blank: bloodshot.MeshId) -> [bloodshot.MeshId; 48] {
+    let out: [bloodshot.MeshId; 48] = [blank; 48]
+    for i in 0..parts.len() { if i < 48 { out[i] = parts[i].part.mesh } }
     out
 }
 priv fn part_mats(parts: [bloodshot.GlbInstance3D]) -> [bloodshot.Material3D; 8] {
@@ -269,8 +280,37 @@ priv fn build_scene(path: Option<str>, settings: Settings) -> bloodshot.Scene<Fi
         }
         .None => []
     }
-    let horse_parts = try { bloodshot.load_gltf_file(mut g, "assets/models/horse.glb")? } catch { _ => [] }
-    let cat_parts = try { bloodshot.load_gltf_file(mut g, "assets/models/cat.glb")? } catch { _ => [] }
+    // Bake animation poses: 12 gallop frames, 6 cat idle frames.
+    let horse_dur = bloodshot.gltf_pose_duration_file("assets/models/horse.glb", "Gallop")
+    let cat_dur = bloodshot.gltf_pose_duration_file("assets/models/cat.glb", "Idle")
+    let horse_baked: Vec<bloodshot.GlbInstance3D> = []
+    let horse_poses = 0u64
+    if horse_dur > 0.0 {
+        for k in 0..12 {
+            let parts = try {
+                bloodshot.load_gltf_pose_file(mut g, "assets/models/horse.glb", "Gallop",
+                    horse_dur * k.to_f32() / 12.0)?
+            } catch { _ => [] }
+            if parts.len() == 0 { break }
+            for part in parts { horse_baked.push(part.clone()) }
+            horse_poses = k + 1
+        }
+    }
+    let cat_baked: Vec<bloodshot.GlbInstance3D> = []
+    let cat_poses = 0u64
+    if cat_dur > 0.0 {
+        for k in 0..6 {
+            let parts = try {
+                bloodshot.load_gltf_pose_file(mut g, "assets/models/cat.glb", "Idle",
+                    cat_dur * k.to_f32() / 6.0)?
+            } catch { _ => [] }
+            if parts.len() == 0 { break }
+            for part in parts { cat_baked.push(part.clone()) }
+            cat_poses = k + 1
+        }
+    }
+    let horse_parts = horse_baked
+    let cat_parts = cat_baked
     let blank_mesh = g.add(bloodshot.Mesh3D.panel())
     let rig = Film {
         headline_ws: [
@@ -287,14 +327,16 @@ priv fn build_scene(path: Option<str>, settings: Settings) -> bloodshot.Scene<Fi
         sea_id: g.add(bloodshot.Mesh3D.disc(34.0, 96))
         rain_id: g.add(bloodshot.Mesh3D.cylinder(0.006, 0.42, 6, true))
         card_id: g.add(bloodshot.Mesh3D.panel())
-        horse_n: if horse_parts.len() > 8 { 8 } else { horse_parts.len() }
-        horse_mesh: part_meshes(horse_parts.view_of(), blank_mesh)
+        horse_n: if horse_poses > 0 && horse_parts.len() / horse_poses > 8 { 8 }
+            else if horse_poses > 0 { horse_parts.len() / horse_poses } else { 0 }
+        horse_poses: horse_poses
+        horse_mesh: part_meshes96(horse_parts.view_of(), blank_mesh)
         horse_mat: part_mats(horse_parts.view_of())
-        horse_world: part_worlds(horse_parts.view_of())
-        cat_n: if cat_parts.len() > 8 { 8 } else { cat_parts.len() }
-        cat_mesh: part_meshes(cat_parts.view_of(), blank_mesh)
+        cat_n: if cat_poses > 0 && cat_parts.len() / cat_poses > 8 { 8 }
+            else if cat_poses > 0 { cat_parts.len() / cat_poses } else { 0 }
+        cat_poses: cat_poses
+        cat_mesh: part_meshes48(cat_parts.view_of(), blank_mesh)
         cat_mat: part_mats(cat_parts.view_of())
-        cat_world: part_worlds(cat_parts.view_of())
     }
     bloodshot.Scene<Film> {
         title: "The Cat Who Rode the Storm", duration_ns: SHOTS * SHOT_NS, tl: seq.compile_timeline()?
