@@ -18,6 +18,7 @@ struct State {
     drag_ix: u64 = 0
     drag_consumed: f32 = 0.0
     key_ix: u64 = 0
+    clip: str = "Gallop"
     path: str = "project.json"
     out_name: str = "nova.mp4"
     shot_ix: u64 = 1
@@ -46,7 +47,7 @@ enum Msg {
     TrimStart(u64), TrimMove(u64, f32), TrimEnd
     ReorderStart(u64), ReorderMove(f32), ReorderEnd
     PickKey(u64, u64), SetKeyAngle(f32), SetKeyDist(f32), ClearKeys
-    RenderStoryboard
+    RenderStoryboard, SetClip(str)
 }
 
 // ---------------------------------------------------------------- palette
@@ -88,6 +89,7 @@ fn chip(mut v: ui.View<Msg>, key: str, label: str, active: bool, move msg: Msg) 
         v.on_click(msg)
     }
 }
+fn clip_ids() -> Vec<str> { ["Idle", "Walk", "Gallop", "Eating", "Jump"] }
 fn model_ids2() -> Vec<str> { ["fox", "stag", "wolf", "deer", "cow"] }
 fn vec3s(a: str, b: str, c: str) -> Vec<str> { [a.clone(), b.clone(), c.clone()] }
 fn vec4s(a: str, b: str, c: str, d: str) -> Vec<str> {
@@ -210,6 +212,9 @@ fn draw_sidebar(s: State, mut v: ui.View<Msg>) {
         seg(mut v, "models2", ["Fox", "Stag", "Wolf", "Deer", "Cow"],
             index_of(model_ids2().view_of(), s.model), 230.0,
             { i => Msg.SetModel(["fox", "stag", "wolf", "deer", "cow"][i].clone()) })
+        seg(mut v, "clips", ["Idle", "Walk", "Gallop", "Eating", "Jump"],
+            index_of(clip_ids().view_of(), s.clip), 230.0,
+            { i => Msg.SetClip(clip_ids()[i].clone()) })
         btn(mut v, "fetch_assets", "Download models (CC0)", false, .FetchAssets)
         section(mut v, "s_layers", "LAYERS / SHOTS")
         for i in 0..s.project.shots.len() {
@@ -606,7 +611,7 @@ fn read_file(path: str) -> Option<str> needs { std.sys.Fs } {
 }
 fn film_source(s: State) -> str {
     if s.model != "none" {
-        return bloodframe.bridge.generate_film_model(s.project, "bframe_studio_film", s.model)
+        return bloodframe.bridge.generate_film_model_clip(s.project, "bframe_studio_film", s.model, s.clip)
     }
     let spec = bloodframe.bridge.VariantSpec {
         headlines: [], formats: [[s.project.width, s.project.height]], offers: []
@@ -697,6 +702,10 @@ fn on(mut s: State, move msg: Msg, move cmds: ui.Cmds<Msg>) -> ui.Cmds<Msg>
             }
         }
         .ReorderEnd => { s.status = "Order updated — Undo restores" }
+        .SetClip(c) => {
+            s.clip = c.clone()
+            s.status = "Animation clip: $c"
+        }
         .PickKey(i, k) => {
             s.shot_ix = i
             s.key_ix = k
