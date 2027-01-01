@@ -87,7 +87,8 @@ pub fn load(path: str) -> Vec<f32> needs { std.sys.Fs } {
                 acc_at(doc, k)
             } else { (0u64, count, 5125u64) }
             let ix_bytes: u64 = if ix_ct == 5121 { 1 } else if ix_ct == 5123 { 2 } else { 4 }
-            let stride = if ix_count > 12000 { 3u64 } else { 1u64 }
+            // Cap preview at ~2400 triangles total: CPU canvas, not GPU.
+            let stride = if ix_count > 7200 { ix_count / 7200 + 1 } else { 1u64 }
             let tri = 0u64
             while tri + 2 < ix_count {
                 for k in 0..3 {
