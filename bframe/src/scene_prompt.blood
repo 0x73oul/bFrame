@@ -37,6 +37,10 @@ fn has(text: str, word: str) -> bool {
 }
 
 fn model_in(text: str) -> str {
+    if has(text, "helmet") { return "helmet" }
+    if has(text, "boombox") || has(text, "speaker") { return "boombox" }
+    if has(text, "lantern") { return "lantern" }
+    if has(text, "bottle") { return "bottle" }
     if has(text, "horse") { return "horse" }
     if has(text, "cat") { return "cat" }
     if has(text, "dog") || has(text, "husky") { return "husky" }
